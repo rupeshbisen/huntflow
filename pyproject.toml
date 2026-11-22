@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "huntflow"
+version = "2.0.0"
+description = "HuntFlow - Autonomous Job & Freelance Hunting Agent"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.111.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-multipart>=0.0.9",
+    "python-dotenv>=1.0.1",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.2.0",
+    "httpx>=0.27.0",
+    "sqlalchemy[asyncio]>=2.0.30",
+    "asyncpg>=0.29.0",
+    "psycopg2-binary>=2.9.9",
+    "pgvector>=0.3.1",
+    "playwright>=1.45.0",
+    "jinja2>=3.1.4",
+    "reportlab>=4.2.0",
+    "numpy>=1.26.0",
+    "apscheduler>=3.10.4",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["backend*"]
+
+[tool.pyright]
+include = ["backend"]
+extraPaths = ["."]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true

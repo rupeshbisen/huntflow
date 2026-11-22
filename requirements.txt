@@ -1,0 +1,27 @@
+# Core FastAPI & Web Server
+fastapi>=0.111.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+python-dotenv>=1.0.1
+pydantic>=2.7.0
+pydantic-settings>=2.2.0
+httpx>=0.27.0
+
+# Database & AI Vector Storage (PostgreSQL + pgvector)
+sqlalchemy[asyncio]>=2.0.30
+asyncpg>=0.29.0
+psycopg2-binary>=2.9.9
+pgvector>=0.3.1
+
+# Headless Automation & Browser Engine
+playwright>=1.45.0
+
+# Document & Resume PDF Generation
+jinja2>=3.1.4
+reportlab>=4.2.0
+
+# AI / Embeddings / Universal Gateway
+numpy>=1.26.0
+
+# Autonomous 24/7 Cloud Background Scheduler Daemon
+apscheduler>=3.10.4

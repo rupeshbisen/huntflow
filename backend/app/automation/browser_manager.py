@@ -1,0 +1,64 @@
+import os
+from typing import Optional
+from playwright.async_api import async_playwright, Browser, BrowserContext
+from backend.app.core.config import settings
+
+class BrowserManager:
+    """
+    Manages Playwright browser instances with anti-detection stealth configurations,
+    realistic user agents, and persistent session cookie directories.
+    """
+    def __init__(self):
+        self.playwright = None
+        self.browser: Optional[Browser] = None
+        self.sessions_dir = os.path.join(os.getcwd(), "data", "sessions")
+        os.makedirs(self.sessions_dir, exist_ok=True)
+
+    async def initialize(self):
+        if not self.playwright:
+            self.playwright = await async_playwright().start()
+
+    async def get_context(self, platform_key: str = "generic") -> BrowserContext:
+        await self.initialize()
+        if not self.browser or not self.browser.is_connected():
+            self.browser = await self.playwright.chromium.launch(
+                headless=settings.PLAYWRIGHT_HEADLESS,
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-infobars",
+                    "--window-size=1280,800"
+                ]
+            )
+
+        storage_file = os.path.join(self.sessions_dir, f"{platform_key}_state.json")
+        storage_state = storage_file if os.path.exists(storage_file) else None
+
+        context = await self.browser.new_context(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            viewport={"width": 1280, "height": 800},
+            storage_state=storage_state,
+            accept_downloads=True
+        )
+
+        # Inject stealth evasions into every page
+        await context.add_init_script("""
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            window.chrome = { runtime: {} };
+            Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+        """)
+
+        return context
+
+    async def save_session(self, context: BrowserContext, platform_key: str):
+        storage_file = os.path.join(self.sessions_dir, f"{platform_key}_state.json")
+        await context.storage_state(path=storage_file)
+
+    async def close(self):
+        if self.browser:
+            await self.browser.close()
+        if self.playwright:
+            await self.playwright.stop()
+
+browser_manager = BrowserManager()

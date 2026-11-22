@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+**/node_modules/
+.pnpm-store/
+**/.pnpm-store/
+
+# Next.js Build Outputs
+.next/
+**/.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+
+# Python Cache & Virtual Environments
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+
+# Environment Variables & Secrets
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Runtime Data & Uploads
+data/sessions/*
+!data/sessions/.gitkeep
+uploads/*
+!uploads/.gitkeep
+*.log
+
+# IDE & OS Files
+.vscode/*
+!.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
