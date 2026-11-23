@@ -3,6 +3,9 @@ node_modules/
 **/node_modules/
 .pnpm-store/
 **/.pnpm-store/
+/.pnp
+.pnp.*
+.yarn/*
 
 # Next.js Build Outputs
 .next/
@@ -10,6 +13,10 @@ node_modules/
 out/
 build/
 dist/
+.turbo/
+**/.turbo/
+.vercel/
+coverage/
 *.tsbuildinfo
 
 # Python Cache & Virtual Environments
@@ -25,10 +32,9 @@ venv/
 
 # Environment Variables & Secrets
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+*.pem
 
 # Runtime Data & Uploads
 data/sessions/*
@@ -36,6 +42,7 @@ data/sessions/*
 uploads/*
 !uploads/.gitkeep
 *.log
+*.log*
 
 # IDE & OS Files
 .vscode/*

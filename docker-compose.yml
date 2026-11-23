@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # 1. AI-Supportive Vector Database: PostgreSQL 16 with native pgvector extension
   postgres:
@@ -75,6 +73,7 @@ services:
       - backend
     environment:
       - PORT=3000
+      - HOSTNAME=0.0.0.0
       - CI=true
       - BACKEND_INTERNAL_URL=http://backend:8000
     volumes:

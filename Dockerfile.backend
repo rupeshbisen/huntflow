@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/playwright/python:v1.45.0-jammy
+FROM python:3.11-slim
 
 WORKDIR /app
 
@@ -7,11 +7,10 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     DEBIAN_FRONTEND=noninteractive
 
-# Install system utilities
+# Install curl for healthcheck and libatomic1 required by playwright driver
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
-    build-essential \
-    libpq-dev \
+    libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies
@@ -19,8 +18,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Ensure Playwright browser binaries are present
-RUN playwright install chromium
+# Install ONLY Chromium and its minimal OS dependencies (omitting Firefox & WebKit)
+RUN playwright install --with-deps chromium && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /tmp/* /var/tmp/*
 
 # Copy application source code
 COPY backend /app/backend

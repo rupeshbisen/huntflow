@@ -12,7 +12,7 @@ ENV NODE_ENV=development
 
 # Install dependencies using lockfile for fast, deterministic, reproducible builds
 COPY frontend/package.json frontend/pnpm-lock.yaml* frontend/.npmrc* ./
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile && pnpm store prune
 
 # Copy application source
 COPY frontend/ ./
