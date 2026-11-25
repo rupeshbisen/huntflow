@@ -33,6 +33,8 @@ class AutonomousCloudDaemon:
         self._cycle_lock = asyncio.Lock()
         self.last_run_time: Optional[datetime.datetime] = None
         self.next_run_time: Optional[datetime.datetime] = None
+        self.last_discovered_jobs: List[Dict[str, Any]] = []
+        self.last_processed_jobs: List[Dict[str, Any]] = []
         self.stats: Dict[str, Any] = {
             "total_cycles": 0,
             "jobs_scraped": 0,
@@ -64,6 +66,8 @@ class AutonomousCloudDaemon:
             "last_run_time": self.last_run_time.isoformat() if self.last_run_time else None,
             "next_run_time": self.next_run_time.isoformat() if self.next_run_time else None,
             "stats": self.stats,
+            "last_discovered_jobs": self.last_discovered_jobs,
+            "last_processed_jobs": self.last_processed_jobs,
         }
 
     async def trigger_cycle_now(self, review_mode: Optional[bool] = None) -> Dict[str, Any]:
@@ -125,6 +129,8 @@ class AutonomousCloudDaemon:
                     broadcast_log("BOT_ACTION", "Scraping live positions matching your Master Profile...")
                     ingest_stats = await job_ingestor.ingest_jobs(db=db, max_new_jobs=20)
                     new_count = ingest_stats.get("new_jobs_ingested", 0)
+                    discovered = ingest_stats.get("ingested_jobs", [])
+                    self.last_discovered_jobs = discovered
                     self.stats["jobs_scraped"] += new_count
                     msg = (
                         f"Scraped {ingest_stats.get('fetched_total', 0)} live postings; "
@@ -132,6 +138,11 @@ class AutonomousCloudDaemon:
                     )
                     print(f"[Cloud Daemon] {msg}")
                     broadcast_log("SUCCESS" if new_count > 0 else "INFO", msg)
+                    for dj in discovered[:8]:
+                        broadcast_log(
+                            "INFO",
+                            f"Found [{dj['match_score']}%] {dj['title']} @ {dj['company']} ({dj['platform']})",
+                        )
                 except Exception as ingest_err:
                     print(f"[Cloud Daemon Ingest Notice]: {ingest_err}")
                     broadcast_log("WARN", f"Job ingestion notice: {ingest_err}")
@@ -165,6 +176,7 @@ class AutonomousCloudDaemon:
                 broadcast_log("INFO", f"Queued {len(target_jobs)} top-matched positions (>= {settings.AUTONOMOUS_MIN_MATCH_SCORE}% fit) for auto-apply.")
 
                 # 4. Autonomous Execution per Qualified Job
+                processed_jobs: List[Dict[str, Any]] = []
                 for job in target_jobs:
                     job_dict = {k: v for k, v in job.__dict__.items() if not k.startswith("_")}
                     print(f"[Cloud Daemon] Auto-applying to {job.title} at {job.company} ({job.match_score}% match)...")
@@ -176,7 +188,17 @@ class AutonomousCloudDaemon:
                         log_callback=broadcast_log,
                     )
 
-                    app_status = result.get("status")
+                    app_status = result.get("status", "FAILED")
+                    processed_jobs.append({
+                        "id": job.id,
+                        "title": job.title,
+                        "company": job.company,
+                        "platform": job.platform,
+                        "match_score": job.match_score,
+                        "status": app_status,
+                        "message": result.get("message", ""),
+                        "apply_url": job.apply_url,
+                    })
                     if app_status in ("SUBMITTED", "PREPARED_REVIEW", "SUBMIT_UNCONFIRMED"):
                         job.status = "APPLIED" if app_status == "SUBMITTED" else "SAVED"
                         record_status = "APPLIED" if app_status == "SUBMITTED" else "TAILORED"
@@ -207,6 +229,7 @@ class AutonomousCloudDaemon:
 
                     await asyncio.sleep(settings.COOLDOWN_DELAY_SECONDS)
 
+                self.last_processed_jobs = processed_jobs
                 await db.commit()
                 self.stats["total_cycles"] += 1
 
@@ -219,6 +242,7 @@ class AutonomousCloudDaemon:
                 "status": "success",
                 "applied_count": len(applied_jobs),
                 "applied_jobs": applied_jobs,
+                "processed_jobs": processed_jobs,
                 "ingest_stats": ingest_stats,
             }
 

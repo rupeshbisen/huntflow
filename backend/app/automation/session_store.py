@@ -5,8 +5,8 @@ from typing import Dict, Any, List
 
 PLATFORM_COOKIE_DEFAULTS: Dict[str, Dict[str, str]] = {
     "linkedin": {"cookie_name": "li_at", "domain": ".linkedin.com"},
-    "naukri": {"cookie_name": "nauk_acc", "domain": ".naukri.com"},
-    "indeed": {"cookie_name": "SHARED_SESSION", "domain": ".indeed.com"},
+    "naukri": {"cookie_name": "nauk_at", "domain": ".naukri.com"},
+    "indeed": {"cookie_name": "SURF", "domain": ".indeed.com"},
     "glassdoor": {"cookie_name": "gdId", "domain": ".glassdoor.com"},
     "upwork": {"cookie_name": "oauth2_global_js_token", "domain": ".upwork.com"},
     "monster": {"cookie_name": "session", "domain": ".monster.com"},

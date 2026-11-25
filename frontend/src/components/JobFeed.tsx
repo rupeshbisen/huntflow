@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { JobListing } from "../types";
+import { JobListing, DiscoveredJobSummary } from "../types";
 import {
   Sparkles,
   MapPin,
@@ -12,6 +12,9 @@ import {
   Briefcase,
   Filter,
   Search,
+  ExternalLink,
+  X,
+  ArrowUpDown,
 } from "lucide-react";
 
 interface JobFeedProps {
@@ -21,6 +24,8 @@ interface JobFeedProps {
   onScrapeJobs: (keyword: string, platform?: string) => void;
   scraping: boolean;
   onTriggerHunt?: () => void;
+  recentDiscovered?: DiscoveredJobSummary[];
+  onDismissRecent?: () => void;
 }
 
 export const JobFeed: React.FC<JobFeedProps> = ({
@@ -30,11 +35,14 @@ export const JobFeed: React.FC<JobFeedProps> = ({
   onScrapeJobs,
   scraping,
   onTriggerHunt,
+  recentDiscovered = [],
+  onDismissRecent,
 }) => {
   const [selectedPlatform, setSelectedPlatform] = useState<string>("All");
   const [minScore, setMinScore] = useState<number>(60);
   const [searchKeyword, setSearchKeyword] =
     useState<string>("Software Engineer");
+  const [sortBy, setSortBy] = useState<"match" | "newest">("match");
 
   const platforms = [
     "All",
@@ -58,6 +66,15 @@ export const JobFeed: React.FC<JobFeedProps> = ({
       job.platform.toLowerCase() === selectedPlatform.toLowerCase();
     const matchesScore = (job.match_score || 0) >= minScore;
     return matchesPlatform && matchesScore;
+  });
+
+  const sortedJobs = [...filteredJobs].sort((a, b) => {
+    if (sortBy === "newest") {
+      const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+      const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+      if (tb !== ta) return tb - ta;
+    }
+    return (b.match_score || 0) - (a.match_score || 0);
   });
 
   return (
@@ -150,27 +167,125 @@ export const JobFeed: React.FC<JobFeedProps> = ({
             })}
           </div>
 
-          <div className="flex items-center gap-3 ml-auto">
-            <span className="font-label-sm text-outline">
-              Min Match: <b className="text-primary font-mono">{minScore}%</b>
-            </span>
-            <input
-              type="range"
-              min="40"
-              max="95"
-              step="5"
-              value={minScore}
-              onChange={(e) => setMinScore(Number(e.target.value))}
-              className="w-24 accent-primary-container cursor-pointer"
-            />
+          <div className="flex flex-wrap items-center gap-4 ml-auto">
+            <div className="flex items-center gap-1.5">
+              <ArrowUpDown className="w-3.5 h-3.5 text-secondary-accent" />
+              <button
+                type="button"
+                onClick={() =>
+                  setSortBy(sortBy === "match" ? "newest" : "match")
+                }
+                className="chip-luxury cursor-pointer"
+                title="Toggle sort order between highest match score and newest discovered"
+              >
+                <span>
+                  Sort: {sortBy === "match" ? "Highest Match" : "Newest"}
+                </span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <span className="font-label-sm text-outline">
+                Min Match: <b className="text-primary font-mono">{minScore}%</b>
+              </span>
+              <input
+                type="range"
+                min="40"
+                max="95"
+                step="5"
+                value={minScore}
+                onChange={(e) => setMinScore(Number(e.target.value))}
+                className="w-24 accent-primary-container cursor-pointer"
+              />
+            </div>
           </div>
         </div>
       </div>
 
+      {/* Latest Positions Found by Agent */}
+      {recentDiscovered.length > 0 && (
+        <div className="card-luxury p-6 space-y-4 border-primary-container/40">
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-tertiary-accent/35">
+            <div className="flex items-center gap-2.5">
+              <Sparkles className="w-4 h-4 text-primary-container" />
+              <h3 className="font-headline-sm text-on-surface">
+                Latest Positions Found by Agent ({recentDiscovered.length})
+              </h3>
+            </div>
+            {onDismissRecent && (
+              <button
+                type="button"
+                onClick={onDismissRecent}
+                className="text-outline hover:text-on-surface p-1 rounded-lg transition-colors"
+                title="Dismiss latest discovery summary"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {recentDiscovered.map((item) => {
+              const fullJob = jobs.find((j) => j.id === item.id);
+              const applyTarget: JobListing = fullJob || {
+                ...item,
+                tags: [],
+                status:
+                  (item.status as JobListing["status"]) || "DISCOVERED",
+              };
+
+              return (
+                <div
+                  key={item.id}
+                  className="bg-input-base border border-tertiary-accent/50 rounded-2xl p-4 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="chip-luxury">{item.platform}</span>
+                      <span className="text-xs font-mono font-semibold text-primary">
+                        {item.match_score}% fit
+                      </span>
+                    </div>
+                    <h4 className="font-semibold text-sm text-on-surface line-clamp-1">
+                      {item.title}
+                    </h4>
+                    <p className="text-xs text-on-surface-variant truncate mt-0.5">
+                      {item.company} · {item.location} ({item.workplace_type})
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-2 border-t border-tertiary-accent/25">
+                    <button
+                      type="button"
+                      onClick={() => onAutoApply(applyTarget, false)}
+                      className="btn-primary flex-1 py-1.5 text-[11px]"
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>Auto-Apply</span>
+                    </button>
+                    {item.apply_url && (
+                      <a
+                        href={item.apply_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-secondary py-1.5 px-2.5 text-[11px]"
+                        title="Open Original Job Posting"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-primary" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Jobs Grid or Empty State */}
-      {filteredJobs.length > 0 ? (
+      {sortedJobs.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredJobs.map((job) => {
+          {sortedJobs.map((job) => {
             const isFreelance =
               job.platform.toLowerCase() === "upwork" ||
               job.job_type === "Freelance";
@@ -189,7 +304,14 @@ export const JobFeed: React.FC<JobFeedProps> = ({
                 <div>
                   {/* Header Badges */}
                   <div className="flex items-center justify-between mb-4">
-                    <span className="chip-luxury">{job.platform}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="chip-luxury">{job.platform}</span>
+                      {job.status && job.status !== "DISCOVERED" && (
+                        <span className="chip-luxury bg-primary-container/15 text-primary-container border-primary-container/40">
+                          {job.status}
+                        </span>
+                      )}
+                    </div>
 
                     {/* Match Score Badge with Bespoke Tasting Strip */}
                     <div className="flex items-center gap-2">
@@ -282,6 +404,18 @@ export const JobFeed: React.FC<JobFeedProps> = ({
                   >
                     <BookOpen className="w-4 h-4 text-primary" />
                   </button>
+
+                  {job.apply_url && (
+                    <a
+                      href={job.apply_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-secondary py-2 px-3 text-xs"
+                      title="Open Original Job Posting"
+                    >
+                      <ExternalLink className="w-4 h-4 text-on-surface-variant" />
+                    </a>
+                  )}
                 </div>
               </div>
             );

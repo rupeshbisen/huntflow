@@ -310,6 +310,7 @@ class JobIngestor:
 
         new_jobs_saved = 0
         platforms_hit = set()
+        added_objs: List[JobListing] = []
 
         for job_data in ordered_candidates:
             if new_jobs_saved >= max_new_jobs:
@@ -341,17 +342,35 @@ class JobIngestor:
                 status="DISCOVERED",
             )
             db.add(job_obj)
+            added_objs.append(job_obj)
             new_jobs_saved += 1
             platforms_hit.add(job_data["platform"])
 
         if new_jobs_saved > 0:
             await db.commit()
 
+        ingested_jobs = [
+            {
+                "id": obj.id,
+                "title": obj.title,
+                "company": obj.company,
+                "platform": obj.platform,
+                "location": obj.location,
+                "workplace_type": obj.workplace_type,
+                "match_score": obj.match_score,
+                "apply_url": obj.apply_url,
+                "status": obj.status,
+            }
+            for obj in added_objs
+        ]
+        ingested_jobs.sort(key=lambda x: x["match_score"] or 0.0, reverse=True)
+
         return {
             "fetched_total": len(candidates),
             "new_jobs_ingested": new_jobs_saved,
             "platforms": sorted(platforms_hit),
             "keyword_used": ", ".join(role_keywords[:2]) or remotive_queries[0],
+            "ingested_jobs": ingested_jobs,
         }
 
 

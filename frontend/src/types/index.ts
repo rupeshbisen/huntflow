@@ -56,6 +56,49 @@ export interface JobListing {
   match_reason?: string;
   status: 'DISCOVERED' | 'SAVED' | 'APPLIED' | 'ARCHIVED';
   job_type?: 'Full-time' | 'Contract' | 'Freelance' | 'Hourly';
+  created_at?: string;
+}
+
+export interface DiscoveredJobSummary {
+  id: string;
+  title: string;
+  company: string;
+  platform: string;
+  location: string;
+  workplace_type: string;
+  match_score: number;
+  apply_url: string;
+  status: string;
+}
+
+export interface ProcessedJobSummary {
+  id: string;
+  title: string;
+  company: string;
+  platform: string;
+  match_score: number;
+  status: string;
+  message: string;
+  apply_url: string;
+}
+
+export interface ApplicationRecordItem {
+  id: string;
+  job_id: string;
+  title: string;
+  company: string;
+  platform: string;
+  location: string;
+  workplace_type: string;
+  match_score: number;
+  apply_url: string;
+  status: string;
+  confirmation_token?: string | null;
+  custom_cover_letter?: string | null;
+  screening_answers?: Record<string, unknown> | null;
+  screenshot_url?: string | null;
+  timeline?: Array<Record<string, unknown>> | null;
+  applied_at?: string | null;
 }
 
 export interface StarStory {
@@ -100,6 +143,8 @@ export interface DaemonStatus {
     applications_submitted: number;
     last_error?: string;
   };
+  last_discovered_jobs?: DiscoveredJobSummary[];
+  last_processed_jobs?: ProcessedJobSummary[];
 }
 
 export interface LLMConfig {

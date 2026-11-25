@@ -9,13 +9,25 @@ import { DaemonSettingsModal } from '../components/DaemonSettingsModal';
 import { InterviewModal } from '../components/InterviewModal';
 import { PlatformModal } from '../components/PlatformModal';
 import { API } from '../services/api';
-import { CandidateProfile, JobListing, DaemonStatus, LLMConfig, PlatformConnection, AnalyticsOverview, InterviewPrepData } from '../types';
-import { BarChart3, Rocket, Building, ArrowUpRight } from 'lucide-react';
+import {
+  CandidateProfile,
+  JobListing,
+  DaemonStatus,
+  LLMConfig,
+  PlatformConnection,
+  AnalyticsOverview,
+  InterviewPrepData,
+  ApplicationRecordItem,
+  DiscoveredJobSummary,
+} from '../types';
+import { BarChart3, Rocket, Building, ArrowUpRight, ExternalLink, CheckCircle2, Sparkles } from 'lucide-react';
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<'jobs' | 'profile' | 'telemetry' | 'analytics'>('jobs');
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [jobs, setJobs] = useState<JobListing[]>([]);
+  const [applications, setApplications] = useState<ApplicationRecordItem[]>([]);
+  const [recentDiscovered, setRecentDiscovered] = useState<DiscoveredJobSummary[]>([]);
   const [platforms, setPlatforms] = useState<PlatformConnection[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
   const [daemonStatus, setDaemonStatus] = useState<DaemonStatus | null>(null);
@@ -34,9 +46,10 @@ export default function Home() {
 
     async function fetchData() {
       try {
-        const [profData, jobsData, dStatus, lConfig, platData, analyticsData] = await Promise.all([
+        const [profData, jobsData, appsData, dStatus, lConfig, platData, analyticsData] = await Promise.all([
           API.getProfile().catch(() => null),
           API.getJobs().catch(() => []),
+          API.getApplications().catch(() => []),
           API.getDaemonStatus().catch(() => null),
           API.getLLMConfig().catch(() => null),
           API.getPlatforms().catch(() => []),
@@ -46,7 +59,11 @@ export default function Home() {
         if (!ignore) {
           setProfile(profData);
           setJobs(jobsData || []);
+          setApplications(appsData || []);
           setDaemonStatus(dStatus);
+          if (dStatus?.last_discovered_jobs?.length) {
+            setRecentDiscovered(dStatus.last_discovered_jobs);
+          }
           setLLMConfig(lConfig);
           setPlatforms(platData || []);
           setAnalytics(analyticsData);
@@ -116,13 +133,35 @@ export default function Home() {
     }
   };
 
+  const handleTabChange = (tab: 'jobs' | 'profile' | 'telemetry' | 'analytics') => {
+    setActiveTab(tab);
+    if (tab === 'analytics' || tab === 'telemetry') {
+      Promise.all([
+        API.getApplications().catch(() => null),
+        API.getDaemonStatus().catch(() => null),
+        API.getAnalytics().catch(() => null),
+        API.getJobs().catch(() => null),
+      ]).then(([appsData, dStatus, analyticsData, jobsData]) => {
+        if (appsData) setApplications(appsData);
+        if (dStatus) setDaemonStatus(dStatus);
+        if (analyticsData) setAnalytics(analyticsData);
+        if (jobsData) setJobs(jobsData);
+      });
+    }
+  };
+
   const handleScrapeJobs = async (keyword: string, platform?: string) => {
     setScraping(true);
     try {
-      await API.triggerScrape(keyword, platform);
-      const refreshedJobs = await API.getJobs();
+      const res = await API.triggerScrape(keyword, platform);
+      if (res.details?.ingested_jobs?.length) {
+        setRecentDiscovered(res.details.ingested_jobs);
+      }
+      const [refreshedJobs, refreshedAnalytics] = await Promise.all([
+        API.getJobs(),
+        API.getAnalytics(),
+      ]);
       setJobs(refreshedJobs);
-      const refreshedAnalytics = await API.getAnalytics();
       setAnalytics(refreshedAnalytics);
     } catch (err) {
       console.error('Error scraping positions:', err);
@@ -132,9 +171,17 @@ export default function Home() {
   };
 
   const handleAutoApply = async (job: JobListing, reviewMode: boolean) => {
-    setActiveTab('telemetry');
+    handleTabChange('telemetry');
     try {
       await API.startAutoApply([job.id], reviewMode);
+      const [refreshedApps, refreshedJobs, refreshedAnalytics] = await Promise.all([
+        API.getApplications().catch(() => []),
+        API.getJobs().catch(() => []),
+        API.getAnalytics().catch(() => null),
+      ]);
+      setApplications(refreshedApps);
+      if (refreshedJobs.length > 0) setJobs(refreshedJobs);
+      if (refreshedAnalytics) setAnalytics(refreshedAnalytics);
     } catch (err) {
       console.error('Failed to start auto-apply:', err);
     }
@@ -142,15 +189,20 @@ export default function Home() {
 
   const handleTriggerAutomationHunt = async () => {
     setHunting(true);
-    setActiveTab('telemetry');
+    handleTabChange('telemetry');
     try {
-      await API.triggerDaemonCycle();
-      const [refreshedJobs, refreshedAnalytics, refreshedDaemon] = await Promise.all([
+      const res = await API.triggerDaemonCycle();
+      if (res.result?.ingest_stats?.ingested_jobs?.length) {
+        setRecentDiscovered(res.result.ingest_stats.ingested_jobs);
+      }
+      const [refreshedJobs, refreshedApps, refreshedAnalytics, refreshedDaemon] = await Promise.all([
         API.getJobs(),
+        API.getApplications().catch(() => []),
         API.getAnalytics(),
         API.getDaemonStatus()
       ]);
       setJobs(refreshedJobs);
+      setApplications(refreshedApps);
       setAnalytics(refreshedAnalytics);
       setDaemonStatus(refreshedDaemon);
     } catch (err) {
@@ -186,7 +238,7 @@ export default function Home() {
     <div className="min-h-screen bg-surface text-on-surface flex flex-col font-sans selection:bg-primary-container selection:text-neutral-dark">
       <Navbar
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={handleTabChange}
         daemonStatus={daemonStatus}
         llmConfig={llmConfig}
         onOpenDaemonSettings={() => setShowDaemonModal(true)}
@@ -216,6 +268,8 @@ export default function Home() {
                 onScrapeJobs={handleScrapeJobs}
                 scraping={scraping}
                 onTriggerHunt={handleTriggerAutomationHunt}
+                recentDiscovered={recentDiscovered}
+                onDismissRecent={() => setRecentDiscovered([])}
               />
             )}
 
@@ -224,6 +278,9 @@ export default function Home() {
               <TelemetryStage
                 onStartRun={handleTriggerAutomationHunt}
                 isRunning={hunting}
+                discoveredJobs={daemonStatus?.last_discovered_jobs ?? recentDiscovered}
+                processedJobs={daemonStatus?.last_processed_jobs}
+                queuedJobs={jobs}
               />
             )}
 
@@ -317,8 +374,8 @@ export default function Home() {
                   </div>
                 )}
 
-                {/* Platform Performance Table or Empty Guidance */}
-                {analytics && analytics.platform_performance && analytics.platform_performance.length > 0 ? (
+                {/* Platform Performance Table */}
+                {analytics && analytics.platform_performance && analytics.platform_performance.length > 0 && (
                   <div className="card-luxury p-8">
                     <h4 className="font-headline-sm text-on-surface mb-5">Submission Breakdown by Platform</h4>
                     <div className="overflow-x-auto">
@@ -344,23 +401,207 @@ export default function Home() {
                       </table>
                     </div>
                   </div>
+                )}
+
+                {/* Agent Applications & Tailored Drafts */}
+                {applications.length > 0 ? (
+                  <div className="card-luxury p-8 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <h4 className="font-headline-sm text-on-surface flex items-center gap-2.5">
+                        <CheckCircle2 className="w-5 h-5 text-primary-container" />
+                        <span>Agent Applications &amp; Tailored Drafts ({applications.length})</span>
+                      </h4>
+                      <span className="font-label-sm text-outline">
+                        Latest recorded submissions &amp; cover letter drafts
+                      </span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {applications.map((app) => {
+                        const screeningEntries = app.screening_answers
+                          ? Object.entries(app.screening_answers)
+                          : [];
+
+                        return (
+                          <div
+                            key={app.id}
+                            className="bg-input-base border border-tertiary-accent/50 rounded-2xl p-5 space-y-3"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-4">
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="chip-luxury">{app.platform}</span>
+                                  <span className="text-xs font-mono text-primary font-semibold">
+                                    {app.match_score}% match
+                                  </span>
+                                  <span className="chip-luxury bg-primary-container/15 text-primary-container border-primary-container/40">
+                                    {app.status}
+                                  </span>
+                                </div>
+                                <h5 className="font-semibold text-base text-on-surface">
+                                  {app.title}
+                                </h5>
+                                <p className="text-xs text-on-surface-variant">
+                                  {app.company} · {app.location} ({app.workplace_type})
+                                  {app.applied_at && (
+                                    <span className="text-outline">
+                                      {' '}· {new Date(app.applied_at).toLocaleString()}
+                                    </span>
+                                  )}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                {app.confirmation_token && (
+                                  <span className="text-[11px] font-mono text-outline bg-surface-container px-2.5 py-1 rounded-lg border border-tertiary-accent/30">
+                                    Ref: {app.confirmation_token}
+                                  </span>
+                                )}
+                                {app.apply_url && (
+                                  <a
+                                    href={app.apply_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn-secondary py-1.5 px-3 text-xs"
+                                  >
+                                    <span>Posting</span>
+                                    <ExternalLink className="w-3.5 h-3.5 text-primary" />
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+
+                            {(app.custom_cover_letter || screeningEntries.length > 0) && (
+                              <details className="pt-2 border-t border-tertiary-accent/25 text-xs text-on-surface-variant">
+                                <summary className="cursor-pointer font-medium text-primary hover:text-primary-container select-none">
+                                  Inspect AI Proposal / Cover Letter
+                                  {screeningEntries.length > 0
+                                    ? ` & ${screeningEntries.length} Screening Answers`
+                                    : ''}
+                                </summary>
+                                <div className="mt-3 space-y-3">
+                                  {app.custom_cover_letter && (
+                                    <pre className="whitespace-pre-wrap font-sans bg-surface-container-low p-3.5 rounded-xl border border-tertiary-accent/30 text-on-surface-variant leading-relaxed">
+                                      {app.custom_cover_letter}
+                                    </pre>
+                                  )}
+                                  {screeningEntries.length > 0 && (
+                                    <div className="space-y-2 bg-surface-container-low p-3.5 rounded-xl border border-tertiary-accent/30">
+                                      <div className="font-label-sm text-outline uppercase">
+                                        Screening Q&amp;A Prepared
+                                      </div>
+                                      {screeningEntries.map(([q, a]) => (
+                                        <div key={q}>
+                                          <div className="font-semibold text-on-surface">{q}</div>
+                                          <div className="text-on-surface-variant mt-0.5">
+                                            {typeof a === 'string' ? a : JSON.stringify(a)}
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              </details>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 ) : (
-                  <div className="card-luxury p-12 text-center space-y-4">
-                    <div className="w-14 h-14 rounded-2xl bg-input-base border border-tertiary-accent/60 flex items-center justify-center mx-auto text-primary-container">
-                      <Building className="w-6 h-6" />
+                  <div className="card-luxury p-10 text-center space-y-4">
+                    <div className="w-12 h-12 rounded-2xl bg-input-base border border-tertiary-accent/60 flex items-center justify-center mx-auto text-primary-container">
+                      <Building className="w-5 h-5" />
                     </div>
                     <h4 className="font-headline-sm text-on-surface">No Application Records Yet</h4>
                     <p className="font-body-sm text-on-surface-variant max-w-md mx-auto leading-relaxed">
-                      All metrics update in real-time. Once you connect portals and trigger your first autonomous hunt, submissions and interview stages will be tracked here.
+                      Once you click Auto-Apply or trigger an autonomous cycle, submitted applications, tailored cover letters, and screening Q&amp;A will appear here.
                     </p>
-                    <div className="pt-2">
+                    <div className="pt-1">
                       <button
-                        onClick={() => setActiveTab('jobs')}
+                        onClick={() => handleTabChange('jobs')}
                         className="btn-primary"
                       >
                         <span>Explore Job Feed</span>
                         <ArrowUpRight className="w-4 h-4" />
                       </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Specific Discovered & Matched Jobs in Pipeline */}
+                {jobs.length > 0 && (
+                  <div className="card-luxury p-8 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <h4 className="font-headline-sm text-on-surface flex items-center gap-2.5">
+                        <Sparkles className="w-5 h-5 text-primary" />
+                        <span>Jobs Found &amp; Ranked by Agent ({jobs.length})</span>
+                      </h4>
+                      <span className="font-label-sm text-outline">
+                        Showing top {Math.min(15, jobs.length)} discovered roles sorted by fit score
+                      </span>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left font-body-sm">
+                        <thead>
+                          <tr className="border-b border-tertiary-accent/40 text-outline font-label-sm">
+                            <th className="py-3 px-4">Role &amp; Company</th>
+                            <th className="py-3 px-4">Platform</th>
+                            <th className="py-3 px-4">Match Fit</th>
+                            <th className="py-3 px-4">Status</th>
+                            <th className="py-3 px-4 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-tertiary-accent/25">
+                          {jobs.slice(0, 15).map((job) => (
+                            <tr key={job.id} className="hover:bg-surface-bright/30 transition-colors">
+                              <td className="py-3 px-4 max-w-md">
+                                <div className="font-semibold text-on-surface">{job.title}</div>
+                                <div className="text-xs text-on-surface-variant">
+                                  {job.company} · {job.location} ({job.workplace_type})
+                                </div>
+                                {job.match_reason && (
+                                  <div className="text-[11px] text-outline mt-0.5 line-clamp-1">
+                                    {job.match_reason}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-4">
+                                <span className="chip-luxury">{job.platform}</span>
+                              </td>
+                              <td className="py-3 px-4 font-mono text-primary font-semibold">
+                                {job.match_score}%
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs text-outline">
+                                {job.status}
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAutoApply(job, false)}
+                                    className="btn-primary py-1 px-2.5 text-[11px]"
+                                  >
+                                    Auto-Apply
+                                  </button>
+                                  {job.apply_url && (
+                                    <a
+                                      href={job.apply_url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="btn-secondary py-1 px-2.5 text-[11px]"
+                                      title="Open Job Posting"
+                                    >
+                                      <ExternalLink className="w-3.5 h-3.5 text-primary" />
+                                    </a>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 )}

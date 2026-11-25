@@ -1,4 +1,15 @@
-import { CandidateProfile, JobListing, DaemonStatus, LLMConfig, PlatformConnection, AnalyticsOverview, InterviewPrepData } from '../types';
+import {
+  CandidateProfile,
+  JobListing,
+  DaemonStatus,
+  LLMConfig,
+  PlatformConnection,
+  AnalyticsOverview,
+  InterviewPrepData,
+  DiscoveredJobSummary,
+  ProcessedJobSummary,
+  ApplicationRecordItem,
+} from '../types';
 
 const BASE_URL = '/api';
 
@@ -45,14 +56,14 @@ export const API = {
   // Master Profile & 1-Click Platform Sync
   async getProfile(): Promise<CandidateProfile | null> {
     try {
-      return await get<CandidateProfile>('/v1/profile/');
+      return await get<CandidateProfile>('/v1/profile');
     } catch {
       return null;
     }
   },
 
   updateProfile: (profile: Partial<CandidateProfile>) =>
-    post<{ success: boolean; profile: CandidateProfile }>('/v1/profile/', profile),
+    post<{ success: boolean; profile: CandidateProfile }>('/v1/profile', profile),
 
   // Platform Connections Management
   getPlatforms: () =>
@@ -78,15 +89,29 @@ export const API = {
     if (params.workplace_type && params.workplace_type !== 'All') query.append('workplace_type', params.workplace_type);
     if (params.min_score !== undefined) query.append('min_score', params.min_score.toString());
     const qs = query.toString();
-    return get<JobListing[]>(`/v1/jobs/${qs ? `?${qs}` : ''}`);
+    return get<JobListing[]>(`/v1/jobs${qs ? `?${qs}` : ''}`);
   },
 
   triggerScrape: (keyword: string, platform?: string) =>
-    post<{ success: boolean; message: string }>('/v1/jobs/scrape', { keyword, platform }),
+    post<{
+      success: boolean;
+      message: string;
+      jobs_ingested?: number;
+      details?: {
+        fetched_total?: number;
+        new_jobs_ingested?: number;
+        platforms?: Record<string, number>;
+        keyword_used?: string;
+        ingested_jobs?: DiscoveredJobSummary[];
+      };
+    }>('/v1/jobs/scrape', { keyword, platform }),
 
   // Autonomous Apply & Freelance Proposal Engine
   startAutoApply: (jobIds: string[], reviewMode: boolean = false) =>
     post<{ success: boolean; message: string }>('/v1/apply/run', { job_ids: jobIds, review_mode: reviewMode }),
+
+  getApplications: () =>
+    get<ApplicationRecordItem[]>('/v1/apply/records'),
 
   // Interview Prep Dossier
   getInterviewPrep: (jobId: string) =>
@@ -97,7 +122,24 @@ export const API = {
     get<DaemonStatus>('/v1/daemon/status'),
 
   triggerDaemonCycle: () =>
-    post<{ status: string; message: string; results?: Record<string, unknown> }>('/v1/daemon/trigger'),
+    post<{
+      success?: boolean;
+      status?: string;
+      message: string;
+      result?: {
+        status?: string;
+        applied_count?: number;
+        applied_jobs?: string[];
+        processed_jobs?: ProcessedJobSummary[];
+        ingest_stats?: {
+          fetched_total?: number;
+          new_jobs_ingested?: number;
+          platforms?: Record<string, number>;
+          keyword_used?: string;
+          ingested_jobs?: DiscoveredJobSummary[];
+        };
+      };
+    }>('/v1/daemon/trigger'),
 
   toggleDaemon: (enable: boolean) =>
     post<{ success: boolean; daemon_running: boolean }>(`/v1/daemon/toggle?enable=${enable}`),

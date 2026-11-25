@@ -28,13 +28,15 @@ STANDARD_PLATFORMS = [
 ]
 
 
-@router.get("/")
+@router.get("")
+@router.get("/", include_in_schema=False)
 async def get_profile(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(CandidateProfile).limit(1))
     return result.scalars().first()
 
 
-@router.post("/")
+@router.post("")
+@router.post("/", include_in_schema=False)
 async def update_profile(data: Dict[str, Any], db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(CandidateProfile).limit(1))
     profile = result.scalars().first()

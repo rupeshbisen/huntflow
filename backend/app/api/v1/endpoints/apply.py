@@ -37,6 +37,40 @@ def broadcast_log(level: str, message: str, details: Any = None):
             telemetry_clients.remove(q)
 
 
+@router.get("/records")
+async def list_application_records(db: AsyncSession = Depends(get_db)):
+    """Returns persisted application records joined with JobListing details for the UI."""
+    query = (
+        select(ApplicationRecord, JobListing)
+        .join(JobListing, ApplicationRecord.job_id == JobListing.id)
+        .order_by(ApplicationRecord.applied_at.desc())
+        .limit(50)
+    )
+    res = await db.execute(query)
+    rows = res.all()
+    return [
+        {
+            "id": rec.id,
+            "job_id": rec.job_id,
+            "title": job.title,
+            "company": job.company,
+            "platform": rec.platform,
+            "location": job.location,
+            "workplace_type": job.workplace_type,
+            "match_score": job.match_score,
+            "apply_url": job.apply_url,
+            "status": rec.status,
+            "confirmation_token": rec.confirmation_token,
+            "custom_cover_letter": rec.custom_cover_letter,
+            "screening_answers": rec.screening_answers or {},
+            "screenshot_url": rec.screenshot_url,
+            "timeline": rec.timeline or [],
+            "applied_at": rec.applied_at.isoformat() if rec.applied_at else None,
+        }
+        for rec, job in rows
+    ]
+
+
 @router.get("/stream")
 async def telemetry_stream():
     """

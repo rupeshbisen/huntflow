@@ -15,9 +15,9 @@ export const Logo: React.FC<LogoProps> = ({
   className = "",
 }) => {
   const dimensions = {
-    sm: { width: 32, height: 32 },
-    md: { width: 40, height: 40 },
-    lg: { width: 48, height: 48 },
+    sm: { width: 40, height: 32 },
+    md: { width: 50, height: 40 },
+    lg: { width: 60, height: 48 },
   };
 
   const textSizes = {
@@ -34,7 +34,6 @@ export const Logo: React.FC<LogoProps> = ({
         alt="HuntFlow Logo"
         width={dimensions[size].width}
         height={dimensions[size].height}
-        style={{ width: "auto", height: dimensions[size].height }}
         className="object-contain rounded-xl"
         priority
       />

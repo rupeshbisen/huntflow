@@ -9,7 +9,7 @@ from backend.app.models.application import ApplicationRecord
 from backend.app.models.profile import CandidateProfile
 from backend.app.models.platform import PlatformConnection
 from backend.app.agents.screening_agent import screening_agent
-from backend.app.api.v1.endpoints.apply import start_auto_apply, telemetry_stream, broadcast_log
+from backend.app.api.v1.endpoints.apply import start_auto_apply, telemetry_stream, broadcast_log, list_application_records
 
 from backend.app.core.llm_gateway import llm_gateway
 
@@ -84,9 +84,7 @@ async def update_ai_agent_config(payload: Dict[str, Any]):
 
 @compat_router.get("/applications")
 async def list_applications(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(ApplicationRecord).order_by(ApplicationRecord.applied_at.desc()))
-    apps = result.scalars().all()
-    return apps
+    return await list_application_records(db=db)
 
 # Runner event and control compatibility
 @compat_router.post("/run/start")

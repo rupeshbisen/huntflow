@@ -8,7 +8,8 @@ from backend.app.automation.job_ingestor import job_ingestor
 
 router = APIRouter()
 
-@router.get("/")
+@router.get("")
+@router.get("/", include_in_schema=False)
 async def list_jobs(
     platform: Optional[str] = None,
     workplace_type: Optional[str] = None,

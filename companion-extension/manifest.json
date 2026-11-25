@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "HuntFlow Companion — Session Sync",
-  "version": "1.0.0",
+  "name": "HuntFlow — Session Sync",
+  "version": "1.1.0",
   "description": "1-Click sync authenticated job portal sessions (supports Google OAuth, Apple Sign-In & 2FA) to your HuntFlow 24/7 AI engine.",
   "permissions": [
     "cookies",
     "storage",
-    "activeTab"
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
     "*://*.linkedin.com/*",
