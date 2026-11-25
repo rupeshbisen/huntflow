@@ -6,6 +6,7 @@ from backend.app.core.database import get_db
 from backend.app.models.profile import CandidateProfile
 from backend.app.models.platform import PlatformConnection
 from backend.app.agents.embedding_engine import embedding_engine
+from backend.app.automation.interactive_login import interactive_login_manager
 import datetime
 
 router = APIRouter()
@@ -96,7 +97,10 @@ async def list_platforms(db: AsyncSession = Depends(get_db)):
 
 @router.post("/platforms/connect")
 async def connect_platform(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
-    platform_key = payload.get("platform_key")
+    platform_key_raw = payload.get("platform_key")
+    if not platform_key_raw:
+        return {"success": False, "message": "platform_key is required"}
+    platform_key: str = str(platform_key_raw)
     session_cookie = payload.get("session_cookie")
     username = payload.get("username")
     password = payload.get("password")
@@ -114,9 +118,68 @@ async def connect_platform(payload: Dict[str, Any], db: AsyncSession = Depends(g
     platform.session_data = {"session_cookie": session_cookie, "api_key": api_key}
     platform.credentials = {"username": username, "password": password} if username else {}
 
+    # If a session cookie is supplied, convert and persist into Playwright storage_state format
+    if session_cookie and platform_key is not None:
+        try:
+            interactive_login_manager.save_manual_cookie(platform_key, str(session_cookie))
+        except Exception:
+            pass
+
     await db.commit()
     await db.refresh(platform)
     return {"success": True, "message": f"Connected to {platform.name}", "platform": platform}
+
+@router.post("/platforms/interactive-login/start")
+async def start_interactive_login(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+    platform_key_raw = payload.get("platform_key")
+    if not platform_key_raw:
+        return {"status": "ERROR", "message": "platform_key is required", "is_connected": False}
+    platform_key: str = str(platform_key_raw)
+    username = str(payload["username"]) if payload.get("username") else None
+    password = str(payload["password"]) if payload.get("password") else None
+
+    result = await interactive_login_manager.start_interactive_login(platform_key, username, password)
+
+    if result.get("is_connected"):
+        res = await db.execute(select(PlatformConnection).filter(PlatformConnection.platform_key == platform_key))
+        platform = res.scalars().first()
+        if not platform:
+            platform = PlatformConnection(platform_key=platform_key, name=platform_key.capitalize())
+            db.add(platform)
+        platform.is_connected = True
+        platform.profile_sync_status = "connected"
+        platform.last_synced_at = datetime.datetime.now(datetime.timezone.utc)
+        platform.credentials = {"username": username} if username else {}
+        await db.commit()
+        await db.refresh(platform)
+        result["platform"] = platform
+
+    return result
+
+@router.post("/platforms/interactive-login/otp")
+async def submit_login_otp(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+    platform_key_raw = payload.get("platform_key")
+    if not platform_key_raw:
+        return {"status": "ERROR", "message": "platform_key is required", "is_connected": False}
+    platform_key: str = str(platform_key_raw)
+    otp_code = str(payload.get("otp_code") or "")
+
+    result = await interactive_login_manager.submit_otp_code(platform_key, otp_code)
+
+    if result.get("is_connected"):
+        res = await db.execute(select(PlatformConnection).filter(PlatformConnection.platform_key == platform_key))
+        platform = res.scalars().first()
+        if not platform:
+            platform = PlatformConnection(platform_key=platform_key, name=platform_key.capitalize())
+            db.add(platform)
+        platform.is_connected = True
+        platform.profile_sync_status = "connected"
+        platform.last_synced_at = datetime.datetime.now(datetime.timezone.utc)
+        await db.commit()
+        await db.refresh(platform)
+        result["platform"] = platform
+
+    return result
 
 @router.post("/platforms/disconnect")
 async def disconnect_platform(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):

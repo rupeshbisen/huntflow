@@ -34,6 +34,38 @@ export const API = {
     return res.json();
   },
 
+  async startInteractiveLogin(data: { platform_key: string; username?: string; password?: string }): Promise<{
+    status: 'SUCCESS' | '2FA_REQUIRED' | 'INPUT_REQUIRED' | 'ERROR';
+    message: string;
+    screenshot?: string;
+    requires_otp?: boolean;
+    is_connected?: boolean;
+    platform?: PlatformConnection;
+  }> {
+    const res = await fetch(`${BASE_URL}/v1/profile/platforms/interactive-login/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    return res.json();
+  },
+
+  async submitLoginOtp(data: { platform_key: string; otp_code: string }): Promise<{
+    status: 'SUCCESS' | '2FA_REQUIRED' | 'ERROR';
+    message: string;
+    screenshot?: string;
+    requires_otp?: boolean;
+    is_connected?: boolean;
+    platform?: PlatformConnection;
+  }> {
+    const res = await fetch(`${BASE_URL}/v1/profile/platforms/interactive-login/otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    return res.json();
+  },
+
   async disconnectPlatform(platform_key: string): Promise<{ success: boolean; message: string }> {
     const res = await fetch(`${BASE_URL}/v1/profile/platforms/disconnect`, {
       method: 'POST',
