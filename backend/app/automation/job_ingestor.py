@@ -12,6 +12,7 @@ from backend.app.models.job import JobListing
 from backend.app.models.profile import CandidateProfile
 from backend.app.agents.ranking_agent import ranking_agent
 from backend.app.agents.embedding_engine import embedding_engine
+from backend.app.core.utils import extract_skill_names
 
 
 DEFAULT_GREENHOUSE_BOARDS = [
@@ -50,24 +51,40 @@ def _infer_workplace_type(location: str, is_remote: bool = False) -> str:
     return "On-site"
 
 
-def _matches_keyword(job: Dict[str, Any], keywords: List[str]) -> bool:
-    if not keywords:
-        return True
-    haystack = (
-        f"{job.get('title', '')} {job.get('description', '')} {' '.join(job.get('tags', []))}"
-    ).lower()
-    for kw in keywords:
-        tokens = [t.strip().lower() for t in kw.split() if len(t.strip()) > 1]
-        if any(tok in haystack for tok in tokens):
-            return True
-    return False
+def _profile_relevance_score(
+    job: Dict[str, Any],
+    role_keywords: List[str],
+    skill_names: List[str],
+    workplace_pref: str,
+) -> int:
+    """Quick deterministic pre-filter score against Master Profile before ranking/embedding."""
+    title_lower = (job.get("title") or "").lower()
+    body_lower = f"{title_lower} {job.get('description', '')} {' '.join(job.get('tags', []))}".lower()
+
+    score = 0
+    for kw in role_keywords:
+        tokens = [t.strip().lower() for t in re.split(r"[\s,/&]+", kw) if len(t.strip()) > 2]
+        for tok in tokens:
+            if tok in title_lower:
+                score += 4
+            elif tok in body_lower:
+                score += 1
+
+    for sk in skill_names:
+        if sk.lower() in body_lower:
+            score += 2
+
+    if workplace_pref and (job.get("workplace_type") or "").lower() == workplace_pref.lower():
+        score += 2
+
+    return score
 
 
 class JobIngestor:
     """
     Approach 1: Zero-Login 24/7 Cloud Job Ingestor.
     Fetches live job postings from public ATS JSON APIs (Greenhouse, Lever)
-    and open public job feeds (Remotive, Arbeitnow) without requiring user cookies or logins.
+    and open public job feeds (Remotive, Arbeitnow) strictly tailored to the Candidate Master Profile.
     """
 
     async def _fetch_greenhouse_board(
@@ -175,7 +192,7 @@ class JobIngestor:
                 return []
             data = res.json()
             jobs = []
-            for item in data.get("data", [])[:25]:
+            for item in data.get("data", [])[:30]:
                 desc = _clean_html(item.get("description", ""))
                 loc = item.get("location", "Remote")
                 is_remote = bool(item.get("remote"))
@@ -203,22 +220,42 @@ class JobIngestor:
         max_new_jobs: int = 25,
     ) -> Dict[str, Any]:
         """
-        Fetches live jobs from public zero-login APIs, deduplicates,
-        computes vector embeddings & fit scores against CandidateProfile, and saves to DB.
+        Fetches live jobs from public zero-login APIs using the Master Profile's
+        target_roles, headline, skills, and workplace preference.
         """
         prof_res = await db.execute(select(CandidateProfile).limit(1))
         profile = prof_res.scalars().first()
-        profile_dict = profile.__dict__ if profile else {}
+        profile_dict = (
+            {k: v for k, v in profile.__dict__.items() if not k.startswith("_")}
+            if profile
+            else {}
+        )
 
-        search_keywords: List[str] = []
+        skill_names = extract_skill_names(profile_dict.get("skills"), limit=8)
+        target_roles = [str(r).strip() for r in (profile_dict.get("target_roles") or []) if r and str(r).strip()]
+        headline = str(profile_dict.get("headline") or "").strip()
+        workplace_pref = str(profile_dict.get("workplace_preference") or "").strip()
+
+        role_keywords: List[str] = []
         if keyword and keyword.strip():
-            search_keywords = [keyword.strip()]
-        elif profile_dict.get("target_roles"):
-            search_keywords = [str(r) for r in profile_dict["target_roles"][:3]]
-        elif profile_dict.get("headline"):
-            search_keywords = [str(profile_dict["headline"])]
+            role_keywords.append(keyword.strip())
+        role_keywords.extend(target_roles[:3])
+        if headline and headline not in role_keywords:
+            role_keywords.append(headline)
 
-        primary_kw = search_keywords[0] if search_keywords else "Software Engineer"
+        # Pick concise query term for Remotive search API
+        remotive_queries: List[str] = []
+        if keyword and keyword.strip():
+            remotive_queries = [keyword.strip()]
+        elif target_roles:
+            remotive_queries = target_roles[:2]
+        elif headline:
+            remotive_queries = [headline]
+        elif skill_names:
+            remotive_queries = [" ".join(skill_names[:2])]
+        else:
+            remotive_queries = ["Software Engineer"]
+
         target_platforms = {p.lower() for p in platforms} if platforms else {
             "greenhouse", "lever", "remotive", "arbeitnow"
         }
@@ -238,32 +275,43 @@ class JobIngestor:
                     tasks.append(self._fetch_lever_board(client, board))
 
             if "remotive" in target_platforms:
-                tasks.append(self._fetch_remotive(client, primary_kw))
+                for rq in remotive_queries:
+                    tasks.append(self._fetch_remotive(client, rq))
 
             if "arbeitnow" in target_platforms:
                 tasks.append(self._fetch_arbeitnow(client))
 
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        # Interleave results across boards & feeds so every source is represented evenly
         valid_lists = [res for res in results if isinstance(res, list) and res]
         candidates: List[Dict[str, Any]] = [
             item for group in zip_longest(*valid_lists) for item in group if item is not None
         ]
 
-        # Filter by keyword if provided, keeping fallback if strict match yields 0
-        filtered = [j for j in candidates if j.get("apply_url") and _matches_keyword(j, search_keywords)]
-        if not filtered:
-            filtered = [j for j in candidates if j.get("apply_url")]
+        # Filter & sort candidates by Master Profile relevance
+        has_profile_criteria = bool(role_keywords or skill_names)
+        scored_candidates: List[tuple[int, Dict[str, Any]]] = []
+        for job in candidates:
+            if not job.get("apply_url"):
+                continue
+            rel = _profile_relevance_score(job, role_keywords, skill_names, workplace_pref)
+            scored_candidates.append((rel, job))
 
-        # Deduplicate against existing apply_url in DB
+        if has_profile_criteria:
+            matched = [(rel, j) for rel, j in scored_candidates if rel > 0]
+            # Sort highest profile relevance first while preserving source diversity
+            matched.sort(key=lambda pair: pair[0], reverse=True)
+            ordered_candidates = [j for _, j in matched] if matched else [j for _, j in scored_candidates]
+        else:
+            ordered_candidates = [j for _, j in scored_candidates]
+
         existing_res = await db.execute(select(JobListing.apply_url))
         existing_urls = {row[0] for row in existing_res.all() if row[0]}
 
         new_jobs_saved = 0
         platforms_hit = set()
 
-        for job_data in filtered:
+        for job_data in ordered_candidates:
             if new_jobs_saved >= max_new_jobs:
                 break
             apply_url = job_data["apply_url"]
@@ -303,7 +351,7 @@ class JobIngestor:
             "fetched_total": len(candidates),
             "new_jobs_ingested": new_jobs_saved,
             "platforms": sorted(platforms_hit),
-            "keyword_used": primary_kw,
+            "keyword_used": ", ".join(role_keywords[:2]) or remotive_queries[0],
         }
 
 

@@ -5,7 +5,9 @@ from typing import Dict, Any
 from backend.app.core.database import get_db
 from backend.app.models.profile import CandidateProfile
 from backend.app.models.platform import PlatformConnection
+from backend.app.models.job import JobListing
 from backend.app.agents.embedding_engine import embedding_engine
+from backend.app.agents.ranking_agent import ranking_agent
 from backend.app.automation.session_store import session_store
 from backend.app.core.utils import extract_skill_names
 import datetime
@@ -72,6 +74,27 @@ async def update_profile(data: Dict[str, Any], db: AsyncSession = Depends(get_db
 
     await db.commit()
     await db.refresh(profile)
+
+    # Re-score existing un-applied jobs against updated Master Profile
+    profile_dict = {k: v for k, v in profile.__dict__.items() if not k.startswith("_")}
+    jobs_res = await db.execute(select(JobListing).filter(JobListing.status != "APPLIED"))
+    existing_jobs = jobs_res.scalars().all()
+    for job in existing_jobs:
+        score_data = await ranking_agent.rank_job(
+            {
+                "title": job.title,
+                "company": job.company,
+                "description": job.description,
+                "tags": job.tags or [],
+                "workplace_type": job.workplace_type,
+            },
+            profile_dict,
+        )
+        job.match_score = score_data["match_score"]
+        job.match_reason = score_data["reasoning"]
+    if existing_jobs:
+        await db.commit()
+
     return {"success": True, "profile": profile}
 
 

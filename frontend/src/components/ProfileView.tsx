@@ -39,6 +39,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     skills: [],
     experience: [],
     education: [],
+    target_roles: [],
     min_salary: 100000,
     target_salary: 140000,
     salary_currency: "USD",
@@ -66,6 +67,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [eduSchool, setEduSchool] = useState("");
   const [eduDegree, setEduDegree] = useState("");
   const [eduYear, setEduYear] = useState("");
+  const [newRoleInput, setNewRoleInput] = useState("");
+
+  const handleAddTargetRole = () => {
+    const val = newRoleInput.trim();
+    if (!val) return;
+    const existing = formData.target_roles || [];
+    if (!existing.includes(val)) {
+      setFormData({ ...formData, target_roles: [...existing, val] });
+    }
+    setNewRoleInput("");
+  };
+
+  const handleRemoveTargetRole = (index: number) => {
+    setFormData({
+      ...formData,
+      target_roles: (formData.target_roles || []).filter((_, i) => i !== index),
+    });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -447,6 +466,52 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 }
                 className="w-full input-luxury-rounded mt-1.5 leading-relaxed"
               />
+            </div>
+
+            <div>
+              <label className="font-label-sm text-outline">
+                Target Roles (Drives 24/7 Automated Job Scraping)
+              </label>
+              <div className="flex items-center gap-2 mt-1.5">
+                <input
+                  type="text"
+                  placeholder="e.g. Backend Engineer, Python Developer, Full Stack AI"
+                  value={newRoleInput}
+                  onChange={(e) => setNewRoleInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddTargetRole();
+                    }
+                  }}
+                  className="flex-1 input-luxury text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddTargetRole}
+                  className="btn-secondary py-2 px-3.5 text-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Role</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2 mt-2.5">
+                {(formData.target_roles || []).map((role, idx) => (
+                  <span
+                    key={idx}
+                    className="chip-luxury text-xs py-1 px-3 bg-input-base border-primary-container/40 text-on-surface flex items-center gap-1.5"
+                  >
+                    <span>{role}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTargetRole(idx)}
+                      className="text-outline hover:text-error cursor-pointer"
+                    >
+                      &times;
+                    </button>
+                  </span>
+                ))}
+              </div>
             </div>
           </div>
 

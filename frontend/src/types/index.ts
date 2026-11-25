@@ -31,6 +31,7 @@ export interface CandidateProfile {
   skills: CandidateSkill[];
   experience: CandidateExperience[];
   education: CandidateEducation[];
+  target_roles?: string[];
   min_salary: number;
   target_salary: number;
   salary_currency: string;

@@ -105,6 +105,12 @@ export default function Home() {
     try {
       const res = await API.updateProfile(updated);
       if (res.profile) setProfile(res.profile);
+      const [refreshedJobs, refreshedAnalytics] = await Promise.all([
+        API.getJobs(),
+        API.getAnalytics()
+      ]);
+      setJobs(refreshedJobs);
+      setAnalytics(refreshedAnalytics);
     } catch (err) {
       console.error('Failed to update profile:', err);
     }
@@ -216,7 +222,7 @@ export default function Home() {
             {/* Tab 2: Live Playwright Telemetry */}
             {activeTab === 'telemetry' && (
               <TelemetryStage
-                onStartRun={() => API.startAutoApply([], false)}
+                onStartRun={handleTriggerAutomationHunt}
                 isRunning={hunting}
               />
             )}

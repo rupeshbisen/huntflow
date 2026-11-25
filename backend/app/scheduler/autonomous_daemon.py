@@ -11,6 +11,7 @@ from backend.app.models.application import ApplicationRecord
 from backend.app.automation.auto_apply_orchestrator import auto_apply_orchestrator
 from backend.app.automation.job_ingestor import job_ingestor
 from backend.app.automation.session_store import session_store
+from backend.app.api.v1.endpoints.apply import broadcast_log
 
 ZERO_LOGIN_PLATFORMS = {"greenhouse", "lever", "remotive", "arbeitnow"}
 
@@ -18,20 +19,21 @@ ZERO_LOGIN_PLATFORMS = {"greenhouse", "lever", "remotive", "arbeitnow"}
 class AutonomousCloudDaemon:
     """
     24/7 Cloud Background Daemon (Approach 1 + Approach 2 Hybrid).
-    Runs completely headlessly without needing any user interface or manual clicks.
-    Periodically:
-    1. Ingests fresh requisitions from zero-login public ATS APIs (Greenhouse, Lever, Remotive, Arbeitnow).
-    2. Ranks jobs semantically against CandidateProfile with PostgreSQL pgvector.
-    3. Auto-applies to top matches (zero-login ATS sites always eligible; login-gated portals eligible when session is synced via Chrome Companion Extension).
-    4. Records ApplicationRecord entries and dispatches webhook notifications.
+    Runs completely headlessly on schedule or on-demand request:
+    1. Reads Master Profile (target_roles, headline, skills, workplace_preference).
+    2. Scrapes fresh matching jobs from zero-login public ATS & job feeds.
+    3. Ranks jobs semantically against CandidateProfile.
+    4. Auto-applies to top matches >= AUTONOMOUS_MIN_MATCH_SCORE.
+    5. Streams live telemetry logs, saves ApplicationRecord entries, and sends webhook alerts.
     """
 
     def __init__(self):
         self.is_running = False
         self.task: Optional[asyncio.Task] = None
+        self._cycle_lock = asyncio.Lock()
         self.last_run_time: Optional[datetime.datetime] = None
         self.next_run_time: Optional[datetime.datetime] = None
-        self.stats = {
+        self.stats: Dict[str, Any] = {
             "total_cycles": 0,
             "jobs_scraped": 0,
             "applications_submitted": 0,
@@ -64,22 +66,18 @@ class AutonomousCloudDaemon:
             "stats": self.stats,
         }
 
-    async def trigger_cycle_now(self) -> Dict[str, Any]:
-        """Allows manual triggering of a cloud hunting cycle via API."""
-        return await self._run_hunting_cycle()
+    async def trigger_cycle_now(self, review_mode: Optional[bool] = None) -> Dict[str, Any]:
+        """Allows manual triggering of a cloud hunting cycle via API request."""
+        if self._cycle_lock.locked():
+            broadcast_log("WARN", "An autonomous hunting cycle is already running. Please wait for it to finish.")
+            return {"status": "already_running", "applied_count": 0}
+        return await self._run_hunting_cycle(trigger_source="on-demand request", review_mode=review_mode)
 
     async def _daemon_loop(self):
-        # Initial slight delay after container boot before first cycle
         await asyncio.sleep(10)
         while self.is_running:
             try:
-                self.last_run_time = datetime.datetime.now(datetime.timezone.utc)
-                self.next_run_time = self.last_run_time + datetime.timedelta(hours=settings.AUTONOMOUS_INTERVAL_HOURS)
-
-                print(f"[Cloud Daemon] Executing scheduled hunting cycle at {self.last_run_time.isoformat()}...")
-                await self._run_hunting_cycle()
-                self.stats["total_cycles"] += 1
-
+                await self._run_hunting_cycle(trigger_source="24/7 schedule")
             except asyncio.CancelledError:
                 break
             except Exception as err:
@@ -87,6 +85,7 @@ class AutonomousCloudDaemon:
                 self.stats["last_error"] = str(err)
 
             sleep_seconds = settings.AUTONOMOUS_INTERVAL_HOURS * 3600
+            self.next_run_time = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=sleep_seconds)
             await asyncio.sleep(sleep_seconds)
 
     def _is_platform_ready(self, platform_name: str) -> bool:
@@ -95,99 +94,133 @@ class AutonomousCloudDaemon:
             return True
         return session_store.has_session(key)
 
-    async def _run_hunting_cycle(self) -> Dict[str, Any]:
-        applied_jobs = []
-        async with AsyncSessionLocal() as db:
-            # 1. Fetch Candidate Profile (require real name & email before auto-applying)
-            prof_res = await db.execute(select(CandidateProfile).limit(1))
-            profile = prof_res.scalars().first()
-            if not profile or not (profile.full_name or "").strip() or not (profile.email or "").strip():
-                print("[Cloud Daemon] No complete candidate profile found in database. Skipping cycle.")
-                return {"status": "skipped", "reason": "Complete Master Profile (name & email) required"}
+    async def _run_hunting_cycle(
+        self, trigger_source: str = "schedule", review_mode: Optional[bool] = None
+    ) -> Dict[str, Any]:
+        effective_review = settings.AUTO_APPLY_REVIEW_MODE if review_mode is None else review_mode
+        async with self._cycle_lock:
+            self.last_run_time = datetime.datetime.now(datetime.timezone.utc)
+            self.next_run_time = self.last_run_time + datetime.timedelta(hours=settings.AUTONOMOUS_INTERVAL_HOURS)
+            applied_jobs: List[Dict[str, Any]] = []
+            ingest_stats: Dict[str, Any] = {}
 
-            profile_dict = {k: v for k, v in profile.__dict__.items() if not k.startswith("_")}
+            broadcast_log("INFO", f"24/7 Autonomous Hunter started ({trigger_source}).")
 
-            # 2. Ingest Fresh Live Jobs from Zero-Login Cloud Sources (Approach 1)
-            try:
-                ingest_stats = await job_ingestor.ingest_jobs(db=db, max_new_jobs=20)
-                new_count = ingest_stats.get("new_jobs_ingested", 0)
-                self.stats["jobs_scraped"] += new_count
-                print(f"[Cloud Daemon] Ingested {new_count} new jobs from {ingest_stats.get('platforms') or 'public ATS boards'}.")
-            except Exception as ingest_err:
-                print(f"[Cloud Daemon Ingest Notice]: {ingest_err}")
+            async with AsyncSessionLocal() as db:
+                # 1. Fetch Candidate Master Profile (require real name & email before auto-applying)
+                prof_res = await db.execute(select(CandidateProfile).limit(1))
+                profile = prof_res.scalars().first()
+                if not profile or not (profile.full_name or "").strip() or not (profile.email or "").strip():
+                    msg = "No complete Master Profile (Full Name & Email) found in database. Skipping cycle."
+                    print(f"[Cloud Daemon] {msg}")
+                    broadcast_log("WARN", msg)
+                    return {"status": "skipped", "reason": msg, "applied_count": 0}
 
-            # 3. Query Qualified Un-applied Jobs from Database
-            query = (
-                select(JobListing)
-                .filter(JobListing.match_score >= settings.AUTONOMOUS_MIN_MATCH_SCORE)
-                .filter(JobListing.status != "APPLIED")
-                .order_by(JobListing.match_score.desc())
-                .limit(settings.AUTONOMOUS_MAX_APPLY_PER_CYCLE * 3)
-            )
-            res = await db.execute(query)
-            candidate_jobs = res.scalars().all()
+                profile_dict = {k: v for k, v in profile.__dict__.items() if not k.startswith("_")}
+                target_label = ", ".join((profile.target_roles or [])[:2]) or profile.headline or "General Tech"
+                broadcast_log("INFO", f"Loaded Master Profile for {profile.full_name} — targeting: {target_label}")
 
-            target_jobs = [j for j in candidate_jobs if self._is_platform_ready(j.platform)][
-                :settings.AUTONOMOUS_MAX_APPLY_PER_CYCLE
-            ]
-
-            if not target_jobs:
-                print(f"[Cloud Daemon] No eligible jobs meet the {settings.AUTONOMOUS_MIN_MATCH_SCORE}% threshold.")
-                return {"status": "completed", "applied_count": 0}
-
-            # 4. Autonomous Execution per Qualified Job
-            for job in target_jobs:
-                job_dict = {k: v for k, v in job.__dict__.items() if not k.startswith("_")}
-                print(f"[Cloud Daemon] Auto-applying to {job.title} at {job.company} ({job.match_score}% match)...")
-
-                result = await auto_apply_orchestrator.execute_application(
-                    job=job_dict,
-                    profile=profile_dict,
-                    review_mode=False,
-                )
-
-                app_status = result.get("status")
-                if app_status in ("SUBMITTED", "PREPARED_REVIEW", "SUBMIT_UNCONFIRMED"):
-                    job.status = "APPLIED" if app_status == "SUBMITTED" else "SAVED"
-                    record_status = "APPLIED" if app_status == "SUBMITTED" else "TAILORED"
-                    record = ApplicationRecord(
-                        job_id=job.id,
-                        platform=job.platform,
-                        status=record_status,
-                        confirmation_token=result.get("confirmation_token"),
-                        custom_resume_path=result.get("custom_resume_path"),
-                        custom_cover_letter=result.get("custom_cover_letter"),
-                        screening_answers=result.get("screening_answers") or {},
-                        screenshot_url=result.get("screenshot_url"),
-                        timeline=[{
-                            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                            "stage": record_status,
-                            "notes": result.get("message") or f"Autonomous Cloud Daemon processed via {job.platform}.",
-                        }],
+                # 2. Scrape Fresh Live Jobs According to Master Profile
+                try:
+                    broadcast_log("BOT_ACTION", "Scraping live positions matching your Master Profile...")
+                    ingest_stats = await job_ingestor.ingest_jobs(db=db, max_new_jobs=20)
+                    new_count = ingest_stats.get("new_jobs_ingested", 0)
+                    self.stats["jobs_scraped"] += new_count
+                    msg = (
+                        f"Scraped {ingest_stats.get('fetched_total', 0)} live postings; "
+                        f"saved {new_count} new matched jobs ({', '.join(ingest_stats.get('platforms') or []) or 'no new unique roles'})."
                     )
-                    db.add(record)
-                    if app_status == "SUBMITTED":
-                        applied_jobs.append({
-                            "title": job.title,
-                            "company": job.company,
-                            "score": job.match_score,
-                            "platform": job.platform,
-                        })
-                        self.stats["applications_submitted"] += 1
+                    print(f"[Cloud Daemon] {msg}")
+                    broadcast_log("SUCCESS" if new_count > 0 else "INFO", msg)
+                except Exception as ingest_err:
+                    print(f"[Cloud Daemon Ingest Notice]: {ingest_err}")
+                    broadcast_log("WARN", f"Job ingestion notice: {ingest_err}")
 
-                await asyncio.sleep(settings.COOLDOWN_DELAY_SECONDS)
+                # 3. Query Top Qualified Un-applied Jobs from Database
+                query = (
+                    select(JobListing)
+                    .filter(JobListing.match_score >= settings.AUTONOMOUS_MIN_MATCH_SCORE)
+                    .filter(JobListing.status != "APPLIED")
+                    .order_by(JobListing.match_score.desc())
+                    .limit(settings.AUTONOMOUS_MAX_APPLY_PER_CYCLE * 3)
+                )
+                res = await db.execute(query)
+                candidate_jobs = res.scalars().all()
 
-            await db.commit()
+                target_jobs = [j for j in candidate_jobs if self._is_platform_ready(j.platform)][
+                    :settings.AUTONOMOUS_MAX_APPLY_PER_CYCLE
+                ]
 
-        # 5. Dispatch Webhook Notification Alert
-        if applied_jobs and settings.NOTIFICATION_WEBHOOK_URL:
-            await self._dispatch_webhook_alert(applied_jobs)
+                if not target_jobs:
+                    msg = f"No eligible un-applied jobs met the {settings.AUTONOMOUS_MIN_MATCH_SCORE}% fit threshold."
+                    print(f"[Cloud Daemon] {msg}")
+                    broadcast_log("INFO", msg)
+                    self.stats["total_cycles"] += 1
+                    return {
+                        "status": "completed",
+                        "applied_count": 0,
+                        "ingest_stats": ingest_stats,
+                    }
 
-        return {
-            "status": "success",
-            "applied_count": len(applied_jobs),
-            "applied_jobs": applied_jobs,
-        }
+                broadcast_log("INFO", f"Queued {len(target_jobs)} top-matched positions (>= {settings.AUTONOMOUS_MIN_MATCH_SCORE}% fit) for auto-apply.")
+
+                # 4. Autonomous Execution per Qualified Job
+                for job in target_jobs:
+                    job_dict = {k: v for k, v in job.__dict__.items() if not k.startswith("_")}
+                    print(f"[Cloud Daemon] Auto-applying to {job.title} at {job.company} ({job.match_score}% match)...")
+
+                    result = await auto_apply_orchestrator.execute_application(
+                        job=job_dict,
+                        profile=profile_dict,
+                        review_mode=effective_review,
+                        log_callback=broadcast_log,
+                    )
+
+                    app_status = result.get("status")
+                    if app_status in ("SUBMITTED", "PREPARED_REVIEW", "SUBMIT_UNCONFIRMED"):
+                        job.status = "APPLIED" if app_status == "SUBMITTED" else "SAVED"
+                        record_status = "APPLIED" if app_status == "SUBMITTED" else "TAILORED"
+                        record = ApplicationRecord(
+                            job_id=job.id,
+                            platform=job.platform,
+                            status=record_status,
+                            confirmation_token=result.get("confirmation_token"),
+                            custom_resume_path=result.get("custom_resume_path"),
+                            custom_cover_letter=result.get("custom_cover_letter"),
+                            screening_answers=result.get("screening_answers") or {},
+                            screenshot_url=result.get("screenshot_url"),
+                            timeline=[{
+                                "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                "stage": record_status,
+                                "notes": result.get("message") or f"Autonomous Cloud Daemon processed via {job.platform}.",
+                            }],
+                        )
+                        db.add(record)
+                        if app_status == "SUBMITTED":
+                            applied_jobs.append({
+                                "title": job.title,
+                                "company": job.company,
+                                "score": job.match_score,
+                                "platform": job.platform,
+                            })
+                            self.stats["applications_submitted"] += 1
+
+                    await asyncio.sleep(settings.COOLDOWN_DELAY_SECONDS)
+
+                await db.commit()
+                self.stats["total_cycles"] += 1
+
+            # 5. Dispatch Webhook Notification Alert
+            if applied_jobs and settings.NOTIFICATION_WEBHOOK_URL:
+                await self._dispatch_webhook_alert(applied_jobs)
+
+            broadcast_log("SUCCESS", f"24/7 cycle finished ({len(applied_jobs)} submitted).")
+            return {
+                "status": "success",
+                "applied_count": len(applied_jobs),
+                "applied_jobs": applied_jobs,
+                "ingest_stats": ingest_stats,
+            }
 
     async def _dispatch_webhook_alert(self, applied_jobs: List[Dict[str, Any]]):
         try:
