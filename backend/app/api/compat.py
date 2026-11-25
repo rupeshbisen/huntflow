@@ -7,6 +7,7 @@ from backend.app.core.database import get_db
 from backend.app.models.job import JobListing
 from backend.app.models.application import ApplicationRecord
 from backend.app.models.profile import CandidateProfile
+from backend.app.models.platform import PlatformConnection
 from backend.app.agents.screening_agent import screening_agent
 from backend.app.api.v1.endpoints.apply import start_auto_apply, telemetry_stream, broadcast_log
 
@@ -24,6 +25,10 @@ async def get_stats(db: AsyncSession = Depends(get_db)):
         )
     )).scalar() or 0
 
+    active_plat_count = (await db.execute(
+        select(func.count(PlatformConnection.id)).filter(PlatformConnection.is_connected == True)
+    )).scalar() or 0
+
     success_rate = f"{round((interviews / app_count) * 100, 1)}%" if app_count > 0 else "0%"
 
     return {
@@ -32,7 +37,7 @@ async def get_stats(db: AsyncSession = Depends(get_db)):
             "appliedCount": app_count,
             "interviewCount": interviews,
             "successRate": success_rate,
-            "activePlatforms": 0
+            "activePlatforms": active_plat_count
         }
     }
 

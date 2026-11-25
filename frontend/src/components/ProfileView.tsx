@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { CandidateProfile, CandidateSkill } from "../types";
+import { CandidateProfile, CandidateSkill, CandidateExperience, CandidateEducation } from "../types";
 import {
   User,
   Briefcase,
@@ -12,6 +12,7 @@ import {
   Trash2,
   Globe,
   Link2,
+  GraduationCap,
 } from "lucide-react";
 
 interface ProfileViewProps {
@@ -55,6 +56,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [newSkillYears, setNewSkillYears] = useState(3);
   const [showAddSkill, setShowAddSkill] = useState(false);
 
+  const [showAddExp, setShowAddExp] = useState(false);
+  const [expCompany, setExpCompany] = useState("");
+  const [expRole, setExpRole] = useState("");
+  const [expDates, setExpDates] = useState("");
+  const [expBullet, setExpBullet] = useState("");
+
+  const [showAddEdu, setShowAddEdu] = useState(false);
+  const [eduSchool, setEduSchool] = useState("");
+  const [eduDegree, setEduDegree] = useState("");
+  const [eduYear, setEduYear] = useState("");
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveProfile(formData);
@@ -81,6 +93,60 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleRemoveSkill = (index: number) => {
     const updated = (formData.skills || []).filter((_, i) => i !== index);
     setFormData({ ...formData, skills: updated });
+  };
+
+  const handleAddExperience = () => {
+    if (!expCompany.trim() || !expRole.trim()) return;
+    const bullets = expBullet
+      .split("\n")
+      .map((b) => b.trim())
+      .filter(Boolean);
+    const entry: CandidateExperience = {
+      company: expCompany.trim(),
+      role: expRole.trim(),
+      dates: expDates.trim() || "Present",
+      bullets,
+    };
+    setFormData({
+      ...formData,
+      experience: [...(formData.experience || []), entry],
+    });
+    setExpCompany("");
+    setExpRole("");
+    setExpDates("");
+    setExpBullet("");
+    setShowAddExp(false);
+  };
+
+  const handleRemoveExperience = (index: number) => {
+    setFormData({
+      ...formData,
+      experience: (formData.experience || []).filter((_, i) => i !== index),
+    });
+  };
+
+  const handleAddEducation = () => {
+    if (!eduSchool.trim() || !eduDegree.trim()) return;
+    const entry: CandidateEducation = {
+      school: eduSchool.trim(),
+      degree: eduDegree.trim(),
+      year: eduYear.trim(),
+    };
+    setFormData({
+      ...formData,
+      education: [...(formData.education || []), entry],
+    });
+    setEduSchool("");
+    setEduDegree("");
+    setEduYear("");
+    setShowAddEdu(false);
+  };
+
+  const handleRemoveEducation = (index: number) => {
+    setFormData({
+      ...formData,
+      education: (formData.education || []).filter((_, i) => i !== index),
+    });
   };
 
   const isNewProfile = !profile || !profile.full_name;
@@ -464,6 +530,177 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   specify technical proficiencies used for ATS vector matching.
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Work Experience */}
+          <div className="card-luxury p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-tertiary-accent/40 pb-3">
+              <h3 className="font-headline-sm text-on-surface flex items-center gap-2">
+                <Briefcase className="w-4 h-4 text-primary-container" />
+                <span>Work Experience (Used in Resume PDF &amp; STAR Prep)</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddExp(!showAddExp)}
+                className="btn-secondary py-1.5 px-3 text-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Role</span>
+              </button>
+            </div>
+
+            {showAddExp && (
+              <div className="bg-input-base p-4 rounded-2xl border border-primary-container/40 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    placeholder="Role / Title"
+                    value={expRole}
+                    onChange={(e) => setExpRole(e.target.value)}
+                    className="input-luxury text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Company"
+                    value={expCompany}
+                    onChange={(e) => setExpCompany(e.target.value)}
+                    className="input-luxury text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Dates (e.g. 2022 - Present)"
+                    value={expDates}
+                    onChange={(e) => setExpDates(e.target.value)}
+                    className="input-luxury text-xs"
+                  />
+                </div>
+                <textarea
+                  rows={3}
+                  placeholder="Key achievements (one bullet per line)..."
+                  value={expBullet}
+                  onChange={(e) => setExpBullet(e.target.value)}
+                  className="w-full input-luxury-rounded text-xs"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleAddExperience}
+                    className="btn-primary py-1.5 px-4 text-xs"
+                  >
+                    Add Experience
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {(formData.experience || []).map((exp, idx) => (
+                <div
+                  key={idx}
+                  className="bg-input-base border border-tertiary-accent/40 p-4 rounded-2xl flex items-start justify-between gap-3 group"
+                >
+                  <div>
+                    <div className="font-semibold text-sm text-on-surface">
+                      {exp.role} <span className="text-primary-container">@{exp.company}</span>
+                    </div>
+                    <div className="font-label-sm text-outline mt-0.5">{exp.dates}</div>
+                    {exp.bullets?.length > 0 && (
+                      <ul className="mt-2 space-y-1 text-xs text-on-surface-variant list-disc list-inside">
+                        {exp.bullets.map((b, bi) => (
+                          <li key={bi}>{b}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveExperience(idx)}
+                    className="opacity-0 group-hover:opacity-100 p-1 text-outline hover:text-error transition-all cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+              {(!formData.experience || formData.experience.length === 0) && (
+                <div className="py-4 text-center font-body-sm text-outline italic text-xs">
+                  No work experience added yet. Add roles above to populate your tailored ATS resume PDFs.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Education */}
+          <div className="card-luxury p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-tertiary-accent/40 pb-3">
+              <h3 className="font-headline-sm text-on-surface flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-primary" />
+                <span>Education</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAddEdu(!showAddEdu)}
+                className="btn-secondary py-1.5 px-3 text-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Education</span>
+              </button>
+            </div>
+
+            {showAddEdu && (
+              <div className="bg-input-base p-4 rounded-2xl border border-primary-container/40 grid grid-cols-1 sm:grid-cols-4 gap-3 items-center">
+                <input
+                  type="text"
+                  placeholder="Degree (e.g. B.S. Computer Science)"
+                  value={eduDegree}
+                  onChange={(e) => setEduDegree(e.target.value)}
+                  className="sm:col-span-2 input-luxury text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="School / University"
+                  value={eduSchool}
+                  onChange={(e) => setEduSchool(e.target.value)}
+                  className="input-luxury text-xs"
+                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Year"
+                    value={eduYear}
+                    onChange={(e) => setEduYear(e.target.value)}
+                    className="w-full input-luxury text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddEducation}
+                    className="btn-primary py-2 px-3 text-xs whitespace-nowrap"
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              {(formData.education || []).map((edu, idx) => (
+                <div
+                  key={idx}
+                  className="bg-input-base border border-tertiary-accent/40 p-3.5 rounded-2xl flex items-center justify-between group"
+                >
+                  <div>
+                    <div className="font-semibold text-xs text-on-surface">{edu.degree}</div>
+                    <div className="text-xs text-outline">{edu.school} {edu.year ? `(${edu.year})` : ""}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveEducation(idx)}
+                    className="opacity-0 group-hover:opacity-100 p-1 text-outline hover:text-error transition-all cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
         </div>

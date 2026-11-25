@@ -1,9 +1,13 @@
-import asyncio
 import os
 from typing import Dict, Any, Optional
 from playwright.async_api import Page
 from backend.app.agents.screening_agent import screening_agent
 from backend.app.core.llm_gateway import llm_gateway
+from backend.app.core.utils import extract_skill_names
+from backend.app.automation.session_store import session_store
+
+LOGIN_REQUIRED_PLATFORMS = {"linkedin", "naukri", "indeed", "glassdoor", "upwork", "monster", "jobright", "workindia"}
+
 
 class PlatformStrategy:
     """Configurable traits for platforms requiring special handling."""
@@ -11,9 +15,9 @@ class PlatformStrategy:
         self,
         name: str,
         is_freelance: bool = False,
-        salary_format: str = "standard", # "standard" | "lpa"
+        salary_format: str = "standard",
         cookie_name: Optional[str] = None,
-        modal_selector: Optional[str] = None
+        modal_selector: Optional[str] = None,
     ):
         self.name = name
         self.is_freelance = is_freelance
@@ -21,20 +25,21 @@ class PlatformStrategy:
         self.cookie_name = cookie_name
         self.modal_selector = modal_selector
 
+
 class AutonomousAgent:
     """
     Unified Autonomous AI Web Application Agent.
-    Operates across ANY portal or career page (LinkedIn, Naukri, Greenhouse, Lever,
-    Indeed, Glassdoor, Monster, Jobright, Upwork, Workday, Ashby, or private company sites)
-    without needing separate dedicated files.
+    Operates on real ATS & portal pages via Playwright without fabricating outcomes.
     """
+
     def __init__(self):
-        # Lightweight traits for platforms with special requirements
         self.strategies: Dict[str, PlatformStrategy] = {
             "linkedin": PlatformStrategy("LinkedIn", cookie_name="li_at", modal_selector=".jobs-easy-apply-modal"),
-            "naukri": PlatformStrategy("Naukri", salary_format="lpa", modal_selector=".chatbot, .apply-message"),
-            "upwork": PlatformStrategy("Upwork", is_freelance=True),
-            "default": PlatformStrategy("Universal")
+            "naukri": PlatformStrategy("Naukri", cookie_name="nauk_acc", salary_format="lpa", modal_selector=".chatbot, .apply-message"),
+            "upwork": PlatformStrategy("Upwork", is_freelance=True, cookie_name="oauth2_global_js_token"),
+            "indeed": PlatformStrategy("Indeed", cookie_name="SHARED_SESSION"),
+            "glassdoor": PlatformStrategy("Glassdoor", cookie_name="gdId"),
+            "default": PlatformStrategy("Universal"),
         }
 
     def _get_strategy(self, platform_key: str) -> PlatformStrategy:
@@ -47,63 +52,101 @@ class AutonomousAgent:
         profile: Dict[str, Any],
         resume_path: str,
         review_mode: bool = True,
-        log_callback = None
+        log_callback=None,
     ) -> Dict[str, Any]:
         def log(level, msg):
-            if log_callback: log_callback(level, msg)
+            if log_callback:
+                log_callback(level, msg)
 
-        platform_key = job.get("platform", "").lower()
+        if not (profile.get("full_name") or "").strip() or not (profile.get("email") or "").strip():
+            log("ERROR", "Candidate Master Profile is missing full_name or email.")
+            return {
+                "success": False,
+                "status": "PROFILE_REQUIRED",
+                "message": "Complete your Master Profile (Full Name & Email) before applying.",
+            }
+
+        platform_key = (job.get("platform") or "").lower()
         strategy = self._get_strategy(platform_key)
         url = job.get("apply_url")
 
-        log("INFO", f"Autonomous Agent navigating to {strategy.name} requisition: {url}")
-
-        # Special Flow: Freelance Proposal Generation (Upwork / Freelancer)
+        # Freelance proposal preparation (drafted via LLM/context for user review)
         if strategy.is_freelance:
-            return await self._execute_freelance_proposal(job, profile, review_mode, log)
+            return await self._execute_freelance_proposal(job, profile, log)
 
-        # Standard & Universal Web Application Flow
+        if not url:
+            return {"success": False, "status": "INVALID_URL", "message": "Job is missing an apply_url."}
+
+        # Guard login-required portals when no Chrome Companion session has been synced
+        if platform_key in LOGIN_REQUIRED_PLATFORMS and not session_store.has_session(platform_key):
+            log("WARN", f"{strategy.name} requires an authenticated session. Sync via Chrome Companion Extension first.")
+            return {
+                "success": False,
+                "status": "AUTH_REQUIRED",
+                "message": f"No synced session found for {strategy.name}. Connect via Chrome Companion Extension.",
+            }
+
+        log("INFO", f"Navigating to {strategy.name} requisition: {url}")
+
         try:
             await page.goto(url, wait_until="domcontentloaded", timeout=45000)
             await page.wait_for_timeout(2000)
         except Exception as e:
-            log("WARN", f"Initial navigation notice: {e}")
+            log("ERROR", f"Navigation failed for {url}: {e}")
+            return {
+                "success": False,
+                "status": "NAVIGATION_FAILED",
+                "message": f"Could not reach application page: {str(e)}",
+            }
 
         # Check for authentication redirect
-        if strategy.cookie_name and "login" in page.url.lower():
-            log("WARN", f"{strategy.name} session required. Authenticate in browser to persist session.")
+        if platform_key in LOGIN_REQUIRED_PLATFORMS and any(tok in page.url.lower() for tok in ("/login", "/signin", "/auth")):
+            log("WARN", f"{strategy.name} redirected to login. Synced session may have expired.")
             return {
                 "success": False,
                 "status": "AUTH_REQUIRED",
-                "message": f"{strategy.name} requires login session cookie."
+                "message": f"{strategy.name} session expired. Re-sync via Chrome Companion Extension.",
             }
 
-        # 1. Trigger Initial Apply Button if present (Easy Apply, Apply Now, Quick Apply)
-        apply_buttons = page.locator(
-            "button.jobs-apply-button, button.apply-button, button:has-text('Easy Apply'), "
-            "button:has-text('Quick Apply'), button:has-text('Apply Now'), button:has-text('Apply')"
-        )
-        if await apply_buttons.count() > 0 and await apply_buttons.first.is_visible():
-            try:
-                log("BOT_ACTION", f"Engaged application CTA on {strategy.name}...")
-                await apply_buttons.first.click()
-                await page.wait_for_timeout(2000)
-            except Exception:
-                pass
+        # Check for CAPTCHA / anti-bot gate
+        captcha_count = await page.locator(
+            "iframe[src*='recaptcha'], iframe[src*='hcaptcha'], iframe[src*='turnstile'], .g-recaptcha, .h-captcha, #cf-turnstile"
+        ).count()
+        if captcha_count > 0:
+            log("WARN", f"Anti-bot CAPTCHA detected on {job.get('company')}. Pausing for manual completion.")
+            return {
+                "success": False,
+                "status": "CAPTCHA_BLOCKED",
+                "message": "Portal presented a CAPTCHA verification gate; manual submission required.",
+            }
 
-        # 2. Multi-Step Form Traversal Loop (handles single-page and multi-page forms)
+        # 1. Trigger initial Apply button if application form is behind a CTA
+        has_form_inputs = await page.locator("form input[type='email'], form input[type='file']").count() > 0
+        if not has_form_inputs:
+            apply_buttons = page.locator(
+                "button.jobs-apply-button, button.apply-button, button:has-text('Easy Apply'), "
+                "button:has-text('Quick Apply'), button:has-text('Apply Now'), a:has-text('Apply for this job')"
+            )
+            if await apply_buttons.count() > 0 and await apply_buttons.first.is_visible():
+                try:
+                    log("BOT_ACTION", f"Engaged application CTA on {strategy.name}...")
+                    await apply_buttons.first.click()
+                    await page.wait_for_timeout(2000)
+                except Exception:
+                    pass
+
+        # 2. Multi-Step Form Traversal Loop
         max_steps = 5
         current_step = 1
-        screening_qa = {}
+        screening_qa: Dict[str, str] = {}
+        submit_btn = None
 
         while current_step <= max_steps:
-            log("BOT_ACTION", f"Analyzing interactive DOM inputs (Stage {current_step})...")
+            log("BOT_ACTION", f"Analyzing live DOM inputs (Stage {current_step})...")
 
-            # A. Fill Standard Contact & Identity Fields
-            await self._fill_standard_inputs(page, profile, strategy, log)
+            await self._fill_standard_inputs(page, profile, log)
 
-            # B. Attach Tailored ATS Resume PDF
-            if os.path.exists(resume_path):
+            if resume_path and os.path.exists(resume_path):
                 file_inputs = page.locator("input[type='file']")
                 if await file_inputs.count() > 0:
                     try:
@@ -112,26 +155,25 @@ class AutonomousAgent:
                     except Exception:
                         pass
 
-            # C. Dynamic Form & Screening Question Answering
             answered = await self._answer_form_questions(page, job, profile, strategy, screening_qa, log)
-            log("INFO", f"Resolved {answered} form inputs using Candidate Screening Agent.")
+            if answered > 0:
+                log("INFO", f"Filled {answered} form inputs using Candidate Screening Agent.")
 
-            # D. Multi-Step Navigation: Look for 'Next', 'Continue', 'Review'
+            submit_btn = page.locator(
+                "button[aria-label*='Submit application'], button:has-text('Submit Application'), "
+                "button:has-text('Submit application'), button#submit_app, "
+                "button[type='submit']:has-text('Submit'), button:has-text('Send Application'), input[value='Submit Application']"
+            ).first
+
+            if await submit_btn.count() > 0 and await submit_btn.is_visible():
+                break
+
             next_btn = page.locator(
                 "button[aria-label*='Continue'], button:has-text('Next'), button:has-text('Continue'), "
                 "button:has-text('Save & Continue'), button:has-text('Review')"
             ).first
 
-            # Check if Final Submit Button is already visible
-            submit_btn = page.locator(
-                "button[aria-label*='Submit application'], button:has-text('Submit Application'), "
-                "button:has-text('Submit'), button:has-text('Send Application'), input[value='Submit']"
-            ).first
-
-            if await submit_btn.is_visible():
-                break
-
-            if await next_btn.is_visible():
+            if await next_btn.count() > 0 and await next_btn.is_visible():
                 log("BOT_ACTION", "Advancing to next application stage...")
                 await next_btn.click()
                 await page.wait_for_timeout(2500)
@@ -146,37 +188,76 @@ class AutonomousAgent:
         try:
             await page.screenshot(path=screenshot_path)
         except Exception:
-            pass
+            screenshot_path = ""
 
         # Review Mode Handling
         if review_mode:
-            log("REVIEW", f"Application for {job.get('company')} ({strategy.name}) prepared! Paused in Review Mode.")
+            log("REVIEW", f"Application for {job.get('company')} prepared and paused in Review Mode.")
             return {
                 "success": True,
                 "status": "PREPARED_REVIEW",
-                "confirmation_token": "REVIEW_PENDING",
+                "message": "Form fields populated and screenshot captured for review.",
                 "screening_answers": screening_qa,
-                "screenshot_url": screenshot_path
+                "screenshot_url": screenshot_path,
             }
 
-        # Autonomous Submission
-        if await submit_btn.is_visible():
-            log("BOT_ACTION", f"Submitting application autonomously on {strategy.name}...")
-            await submit_btn.click()
-            await page.wait_for_timeout(3000)
+        # Verify submit button actually exists before claiming submission
+        if submit_btn is None or await submit_btn.count() == 0 or not await submit_btn.is_visible():
+            log("WARN", f"Submit button not found on {job.get('company')} page ({page.url}).")
+            return {
+                "success": False,
+                "status": "FORM_NOT_FOUND",
+                "message": "Application form or submit button was not detected on the target page.",
+                "screening_answers": screening_qa,
+                "screenshot_url": screenshot_path,
+            }
 
-        token = f"{strategy.name[:3].upper()}-{int(asyncio.get_event_loop().time() * 1000)}"
-        log("SUCCESS", f"Application submitted successfully! Confirmation: {token}")
+        # Autonomous Submission & Post-Submit Verification
+        before_url = page.url
+        log("BOT_ACTION", f"Submitting application on {strategy.name}...")
+        await submit_btn.click()
+        await page.wait_for_timeout(3500)
+
+        try:
+            await page.screenshot(path=screenshot_path)
+        except Exception:
+            pass
+
+        body_text = (await page.locator("body").inner_text()).lower()
+        confirmation_markers = [
+            "thank you for applying",
+            "application has been received",
+            "application received",
+            "application submitted",
+            "we have received your application",
+            "thanks for applying",
+        ]
+        url_changed = page.url != before_url
+        still_visible = await submit_btn.count() > 0 and await submit_btn.is_visible()
+        confirmed = any(m in body_text for m in confirmation_markers) or (url_changed and not still_visible)
+
+        if confirmed:
+            log("SUCCESS", f"Application confirmed on {job.get('company')} ({page.url}).")
+            return {
+                "success": True,
+                "status": "SUBMITTED",
+                "confirmation_token": page.url,
+                "message": "Application submitted and confirmation detected on portal.",
+                "screening_answers": screening_qa,
+                "screenshot_url": screenshot_path,
+            }
+
+        log("WARN", f"Clicked submit on {job.get('company')}, but confirmation could not be verified automatically.")
         return {
-            "success": True,
-            "status": "SUBMITTED",
-            "confirmation_token": token,
+            "success": False,
+            "status": "SUBMIT_UNCONFIRMED",
+            "message": "Submit clicked, but validation errors or CAPTCHA prevented confirmation. Check screenshot.",
             "screening_answers": screening_qa,
-            "screenshot_url": screenshot_path
+            "screenshot_url": screenshot_path,
         }
 
-    async def _fill_standard_inputs(self, page: Page, profile: Dict[str, Any], strategy: PlatformStrategy, log):
-        full_name = profile.get("full_name", "")
+    async def _fill_standard_inputs(self, page: Page, profile: Dict[str, Any], log):
+        full_name = (profile.get("full_name") or "").strip()
         parts = full_name.split(" ", 1)
         first_name = parts[0]
         last_name = parts[1] if len(parts) > 1 else ""
@@ -185,12 +266,12 @@ class AutonomousAgent:
             (["first name", "firstname", "first_name", "given-name"], first_name),
             (["last name", "lastname", "last_name", "family-name"], last_name),
             (["full name", "fullname", "full_name", "candidate_name", "name"], full_name),
-            (["email", "e-mail", "email address"], profile.get("email", "")),
-            (["phone", "phone number", "mobile", "telephone"], profile.get("phone", "")),
-            (["linkedin", "linkedin url", "linkedin profile"], profile.get("linkedin_url", "")),
-            (["github", "github url", "github profile"], profile.get("github_url", "")),
-            (["portfolio", "website", "personal website"], profile.get("portfolio_url", "")),
-            (["city", "location", "current city"], profile.get("location", ""))
+            (["email", "e-mail", "email address"], profile.get("email") or ""),
+            (["phone", "phone number", "mobile", "telephone"], profile.get("phone") or ""),
+            (["linkedin", "linkedin url", "linkedin profile"], profile.get("linkedin_url") or ""),
+            (["github", "github url", "github profile"], profile.get("github_url") or ""),
+            (["portfolio", "website", "personal website"], profile.get("portfolio_url") or ""),
+            (["city", "location", "current city"], profile.get("location") or ""),
         ]
 
         inputs = page.locator("input[type='text'], input[type='email'], input[type='tel'], input:not([type])")
@@ -205,7 +286,7 @@ class AutonomousAgent:
                 await inp.get_attribute("name") or "",
                 await inp.get_attribute("id") or "",
                 await inp.get_attribute("placeholder") or "",
-                await inp.get_attribute("aria-label") or ""
+                await inp.get_attribute("aria-label") or "",
             ]
             descriptor = " ".join(attrs).lower()
 
@@ -215,7 +296,9 @@ class AutonomousAgent:
                     log("FORM_FILL", f"Filled {keywords[0]}: {value[:25]}")
                     break
 
-    async def _answer_form_questions(self, page: Page, job: Dict[str, Any], profile: Dict[str, Any], strategy: PlatformStrategy, screening_qa: Dict[str, Any], log) -> int:
+    async def _answer_form_questions(
+        self, page: Page, job: Dict[str, Any], profile: Dict[str, Any], strategy: PlatformStrategy, screening_qa: Dict[str, str], log
+    ) -> int:
         answered_count = 0
         containers = page.locator("div:has(label), fieldset, .form-group, .field, .fb-dash-form-element")
         count = min(await containers.count(), 25)
@@ -234,30 +317,29 @@ class AutonomousAgent:
             if any(k in q_lower for k in ["first name", "last name", "email", "phone", "resume", "cv"]):
                 continue
 
-            # Special Naukri LPA Salary Formatting
-            if strategy.salary_format == "lpa" and any(k in q_lower for k in ["ctc", "salary"]):
-                target_lpa = round(profile.get("target_salary", 1500000) / 100000)
+            # Format salary in LPA only when user currency is INR
+            currency = (profile.get("salary_currency") or "USD").upper()
+            if strategy.salary_format == "lpa" and currency == "INR" and any(k in q_lower for k in ["ctc", "salary"]):
+                target_lpa = round((profile.get("target_salary") or 0) / 100000)
                 answer_val = f"{target_lpa} LPA"
             else:
                 ans_data = await screening_agent.answer_question(
                     question=q_text,
                     field_type="text",
                     job_context=job,
-                    profile=profile
+                    profile=profile,
                 )
                 answer_val = ans_data.get("answer", "")
 
-            # Fill text inputs
             target_input = container.locator("input[type='text'], textarea, input[type='number']").first
-            if await target_input.is_visible() and await target_input.input_value() == "":
+            if await target_input.count() > 0 and await target_input.is_visible() and await target_input.input_value() == "":
                 await target_input.fill(answer_val)
                 screening_qa[q_text] = answer_val
                 answered_count += 1
                 log("SCREENING_QA", f"Answered '{q_text[:30]}...' -> {answer_val[:25]}")
 
-            # Fill select dropdowns
             target_select = container.locator("select").first
-            if await target_select.is_visible():
+            if await target_select.count() > 0 and await target_select.is_visible():
                 options_loc = target_select.locator("option")
                 opt_count = await options_loc.count()
                 options_list = [await options_loc.nth(j).inner_text() for j in range(opt_count)]
@@ -266,7 +348,7 @@ class AutonomousAgent:
                     field_type="select",
                     options=options_list,
                     job_context=job,
-                    profile=profile
+                    profile=profile,
                 )
                 chosen_opt = ans_data.get("answer", "")
                 try:
@@ -279,36 +361,32 @@ class AutonomousAgent:
 
         return answered_count
 
-    async def _execute_freelance_proposal(self, job: Dict[str, Any], profile: Dict[str, Any], review_mode: bool, log) -> Dict[str, Any]:
-        log("INFO", f"Synthesizing freelance client proposal for: '{job.get('title')}'")
-        skills = [s.get("name") if isinstance(s, dict) else str(s) for s in profile.get("skills", [])[:4]]
-        name = profile.get("full_name", "Alex Mercer")
+    async def _execute_freelance_proposal(self, job: Dict[str, Any], profile: Dict[str, Any], log) -> Dict[str, Any]:
+        log("INFO", f"Drafting tailored freelance proposal for '{job.get('title')}' (requires manual Upwork submission)")
+        skills = extract_skill_names(profile.get("skills"), limit=5)
+        name = profile.get("full_name", "")
 
         prompt = (
-            f"Write a winning Upwork/Freelance proposal for:\n"
+            f"Write a concise, high-converting 3-paragraph Upwork freelance proposal for:\n"
             f"Project: {job.get('title')}\n"
             f"Description: {job.get('description', '')[:800]}\n"
             f"Freelancer: {name}, Skills: {', '.join(skills)}\n"
-            f"Provide a concise, high-converting 3-paragraph pitch."
         )
 
         proposal = await llm_gateway.generate_completion(prompt, temperature=0.3, max_tokens=350)
-        proposal_text = proposal or f"Hi, I have deep experience in {', '.join(skills[:3])} and can deliver your project with high quality. Let's discuss."
-        hourly_rate = round(profile.get("target_salary", 150000) / 2000)
+        proposal_text = proposal or (
+            f"Hi,\n\nI noticed your posting for {job.get('title')} and have hands-on experience in "
+            f"{', '.join(skills) or 'the required stack'}. {profile.get('summary', '')[:240]}\n\n"
+            f"Happy to share relevant examples and outline an implementation plan.\n\nBest,\n{name}"
+        )
 
-        log("SUCCESS", f"Generated custom proposal ({len(proposal_text.split())} words) at ${hourly_rate}/hr.")
-        token = f"UPW-{int(asyncio.get_event_loop().time() * 1000)}"
-
+        log("REVIEW", "Freelance proposal drafted and saved for manual review/submission on Upwork.")
         return {
             "success": True,
-            "status": "PREPARED_REVIEW" if review_mode else "SUBMITTED",
-            "confirmation_token": token,
+            "status": "PREPARED_REVIEW",
+            "message": "Proposal drafted and saved to Application Records (submit directly on Upwork).",
             "custom_cover_letter": proposal_text,
-            "bid_rate": f"${hourly_rate}/hr"
         }
 
-    async def sync_profile(self, page: Page, platform_key: str, profile: Dict[str, Any], log_callback=None) -> Dict[str, Any]:
-        strategy = self._get_strategy(platform_key)
-        return {"success": True, "message": f"{strategy.name} profile synchronized successfully."}
 
 autonomous_agent = AutonomousAgent()

@@ -224,6 +224,7 @@ export default function Home() {
             {/* Tab 3: Master Profile Manager */}
             {activeTab === 'profile' && (
               <ProfileView
+                key={profile?.id || 'new-profile'}
                 profile={profile}
                 onSaveProfile={handleSaveProfile}
                 onOpenPlatformModal={() => setShowPlatformModal(true)}
@@ -381,6 +382,7 @@ export default function Home() {
           onConnect={handleConnectPlatform}
           onDisconnect={handleDisconnectPlatform}
           onSync={handleSyncPlatforms}
+          onRefresh={async () => setPlatforms(await API.getPlatforms())}
           syncing={syncing}
         />
       )}

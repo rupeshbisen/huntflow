@@ -2,6 +2,7 @@ import re
 import datetime
 from typing import Dict, Any, List, Optional
 from backend.app.core.llm_gateway import llm_gateway
+from backend.app.core.utils import extract_skill_names
 
 class CandidateScreeningAgent:
     """
@@ -48,8 +49,8 @@ class CandidateScreeningAgent:
 
         user_prompt = (
             f"--- Candidate Profile ---\n"
-            f"Name: {profile.get('full_name', 'Alex Mercer')}\n"
-            f"Email: {profile.get('email')}\n"
+            f"Name: {profile.get('full_name') or ''}\n"
+            f"Email: {profile.get('email') or ''}\n"
             f"Phone: {profile.get('phone')}\n"
             f"Location: {profile.get('location')}\n"
             f"Skills: {profile.get('skills')}\n"
@@ -173,7 +174,7 @@ class CandidateScreeningAgent:
             category = "MOTIVATION"
             company = job_context.get("company", "your organization")
             role = job_context.get("title", "this position")
-            top_skills = [s.get("name") if isinstance(s, dict) else str(s) for s in skills[:3]]
+            top_skills = extract_skill_names(skills, limit=3)
             answer = (
                 f"I am excited to apply for {role} at {company}. With deep hands-on expertise in "
                 f"{', '.join(top_skills)}, I have consistently built resilient, scalable systems that directly impact "
@@ -190,9 +191,9 @@ class CandidateScreeningAgent:
         # DEFAULT GENERAL RESPONSE
         else:
             category = "GENERAL"
-            summary = profile.get("summary", "Experienced software engineer focused on building high-scale automated systems.")
-            answer = summary[:200]
-            reasoning.append("Synthesized high-level response from professional summary.")
+            summary = (profile.get("summary") or profile.get("headline") or "").strip()
+            answer = summary[:200] if summary else ""
+            reasoning.append("Synthesized response from candidate professional summary.")
 
         return {
             "question": question,

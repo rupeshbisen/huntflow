@@ -40,6 +40,8 @@ export const JobFeed: React.FC<JobFeedProps> = ({
     "All",
     "Greenhouse",
     "Lever",
+    "Remotive",
+    "Arbeitnow",
     "LinkedIn",
     "Indeed",
     "Glassdoor",

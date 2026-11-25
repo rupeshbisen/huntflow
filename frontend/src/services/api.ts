@@ -2,154 +2,110 @@ import { CandidateProfile, JobListing, DaemonStatus, LLMConfig, PlatformConnecti
 
 const BASE_URL = '/api';
 
+interface RequestOptions extends Omit<RequestInit, 'body'> {
+  body?: unknown;
+}
+
+/**
+ * Centralized, typed HTTP client wrapper.
+ * Automatically handles JSON headers, body stringification, base URL, and error checking.
+ */
+async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+  const { body, headers, ...rest } = options;
+  const config: RequestInit = {
+    ...rest,
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...headers,
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  };
+
+  const res = await fetch(`${BASE_URL}${endpoint}`, config);
+
+  if (!res.ok) {
+    let errorDetail = `Request failed with status ${res.status}`;
+    try {
+      const errJson = await res.json();
+      errorDetail = errJson.detail || errJson.message || errorDetail;
+    } catch {
+      // Ignore JSON parse errors on non-200 responses
+    }
+    throw new Error(errorDetail);
+  }
+
+  return res.json();
+}
+
+// Request helpers
+const get = <T>(endpoint: string, options?: RequestOptions) => request<T>(endpoint, { method: 'GET', ...options });
+const post = <T>(endpoint: string, body?: unknown, options?: RequestOptions) => request<T>(endpoint, { method: 'POST', body, ...options });
+
 export const API = {
   // Master Profile & 1-Click Platform Sync
   async getProfile(): Promise<CandidateProfile | null> {
-    const res = await fetch(`${BASE_URL}/v1/profile/`);
-    if (!res.ok) return null;
-    return res.json();
+    try {
+      return await get<CandidateProfile>('/v1/profile/');
+    } catch {
+      return null;
+    }
   },
 
-  async updateProfile(profile: Partial<CandidateProfile>): Promise<{ success: boolean; profile: CandidateProfile }> {
-    const res = await fetch(`${BASE_URL}/v1/profile/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(profile)
-    });
-    return res.json();
-  },
+  updateProfile: (profile: Partial<CandidateProfile>) =>
+    post<{ success: boolean; profile: CandidateProfile }>('/v1/profile/', profile),
 
   // Platform Connections Management
-  async getPlatforms(): Promise<PlatformConnection[]> {
-    const res = await fetch(`${BASE_URL}/v1/profile/platforms`);
-    return res.json();
-  },
+  getPlatforms: () =>
+    get<PlatformConnection[]>('/v1/profile/platforms'),
 
-  async connectPlatform(data: { platform_key: string; session_cookie?: string; username?: string; password?: string; api_key?: string }): Promise<{ success: boolean; message: string; platform: PlatformConnection }> {
-    const res = await fetch(`${BASE_URL}/v1/profile/platforms/connect`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    return res.json();
-  },
+  connectPlatform: (data: { platform_key: string; session_cookie?: string; username?: string; password?: string; api_key?: string }) =>
+    post<{ success: boolean; message: string; platform: PlatformConnection }>('/v1/profile/platforms/connect', data),
 
-  async startInteractiveLogin(data: { platform_key: string; username?: string; password?: string }): Promise<{
-    status: 'SUCCESS' | '2FA_REQUIRED' | 'INPUT_REQUIRED' | 'ERROR';
-    message: string;
-    screenshot?: string;
-    requires_otp?: boolean;
-    is_connected?: boolean;
-    platform?: PlatformConnection;
-  }> {
-    const res = await fetch(`${BASE_URL}/v1/profile/platforms/interactive-login/start`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    return res.json();
-  },
+  disconnectPlatform: (platform_key: string) =>
+    post<{ success: boolean; message: string }>('/v1/profile/platforms/disconnect', { platform_key }),
 
-  async submitLoginOtp(data: { platform_key: string; otp_code: string }): Promise<{
-    status: 'SUCCESS' | '2FA_REQUIRED' | 'ERROR';
-    message: string;
-    screenshot?: string;
-    requires_otp?: boolean;
-    is_connected?: boolean;
-    platform?: PlatformConnection;
-  }> {
-    const res = await fetch(`${BASE_URL}/v1/profile/platforms/interactive-login/otp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-    return res.json();
-  },
-
-  async disconnectPlatform(platform_key: string): Promise<{ success: boolean; message: string }> {
-    const res = await fetch(`${BASE_URL}/v1/profile/platforms/disconnect`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ platform_key })
-    });
-    return res.json();
-  },
-
-  async syncPlatforms(): Promise<{ success: boolean; message: string; synced_platforms: string[] }> {
-    const res = await fetch(`${BASE_URL}/v1/profile/sync`, { method: 'POST' });
-    return res.json();
-  },
+  syncPlatforms: () =>
+    post<{ success: boolean; message: string; synced_platforms: string[] }>('/v1/profile/sync'),
 
   // Real Analytics & Pipeline CRM
-  async getAnalytics(): Promise<AnalyticsOverview> {
-    const res = await fetch(`${BASE_URL}/v1/analytics/overview`);
-    return res.json();
-  },
+  getAnalytics: () =>
+    get<AnalyticsOverview>('/v1/analytics/overview'),
 
   // Job Requisitions & Semantic Ranking
-  async getJobs(params: { platform?: string; workplace_type?: string; min_score?: number } = {}): Promise<JobListing[]> {
+  getJobs: (params: { platform?: string; workplace_type?: string; min_score?: number } = {}) => {
     const query = new URLSearchParams();
     if (params.platform && params.platform !== 'All') query.append('platform', params.platform);
     if (params.workplace_type && params.workplace_type !== 'All') query.append('workplace_type', params.workplace_type);
     if (params.min_score !== undefined) query.append('min_score', params.min_score.toString());
-
-    const res = await fetch(`${BASE_URL}/v1/jobs/?${query.toString()}`);
-    return res.json();
+    const qs = query.toString();
+    return get<JobListing[]>(`/v1/jobs/${qs ? `?${qs}` : ''}`);
   },
 
-  async triggerScrape(keyword: string, platform?: string): Promise<{ success: boolean; message: string }> {
-    const res = await fetch(`${BASE_URL}/v1/jobs/scrape`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ keyword, platform })
-    });
-    return res.json();
-  },
+  triggerScrape: (keyword: string, platform?: string) =>
+    post<{ success: boolean; message: string }>('/v1/jobs/scrape', { keyword, platform }),
 
   // Autonomous Apply & Freelance Proposal Engine
-  async startAutoApply(jobIds: string[], reviewMode: boolean = false): Promise<{ success: boolean; message: string }> {
-    const res = await fetch(`${BASE_URL}/v1/apply/run`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ job_ids: jobIds, review_mode: reviewMode })
-    });
-    return res.json();
-  },
+  startAutoApply: (jobIds: string[], reviewMode: boolean = false) =>
+    post<{ success: boolean; message: string }>('/v1/apply/run', { job_ids: jobIds, review_mode: reviewMode }),
 
   // Interview Prep Dossier
-  async getInterviewPrep(jobId: string): Promise<InterviewPrepData> {
-    const res = await fetch(`${BASE_URL}/v1/interview/${jobId}`);
-    return res.json();
-  },
+  getInterviewPrep: (jobId: string) =>
+    get<InterviewPrepData>(`/v1/interview/${jobId}`),
 
   // 24/7 Cloud Background Daemon
-  async getDaemonStatus(): Promise<DaemonStatus> {
-    const res = await fetch(`${BASE_URL}/v1/daemon/status`);
-    return res.json();
-  },
+  getDaemonStatus: () =>
+    get<DaemonStatus>('/v1/daemon/status'),
 
-  async triggerDaemonCycle(): Promise<{ status: string; message: string; results?: Record<string, unknown> }> {
-    const res = await fetch(`${BASE_URL}/v1/daemon/trigger`, { method: 'POST' });
-    return res.json();
-  },
+  triggerDaemonCycle: () =>
+    post<{ status: string; message: string; results?: Record<string, unknown> }>('/v1/daemon/trigger'),
 
-  async toggleDaemon(enable: boolean): Promise<{ success: boolean; daemon_running: boolean }> {
-    const res = await fetch(`${BASE_URL}/v1/daemon/toggle?enable=${enable}`, { method: 'POST' });
-    return res.json();
-  },
+  toggleDaemon: (enable: boolean) =>
+    post<{ success: boolean; daemon_running: boolean }>(`/v1/daemon/toggle?enable=${enable}`),
 
   // Universal LLM Provider Config
-  async getLLMConfig(): Promise<LLMConfig> {
-    const res = await fetch(`${BASE_URL}/llm/config`);
-    return res.json();
-  },
+  getLLMConfig: () =>
+    get<LLMConfig>('/llm/config'),
 
-  async updateLLMConfig(config: Record<string, unknown>): Promise<{ status: string; message: string }> {
-    const res = await fetch(`${BASE_URL}/llm/config`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config)
-    });
-    return res.json();
-  }
+  updateLLMConfig: (config: Record<string, unknown>) =>
+    post<{ status: string; message: string }>('/llm/config', config),
 };

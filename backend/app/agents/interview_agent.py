@@ -1,96 +1,122 @@
 from typing import Dict, Any, List
 import json
 from backend.app.core.llm_gateway import llm_gateway
+from backend.app.core.utils import extract_skill_names
+
 
 class InterviewAgent:
     """
-    Generates tailored interview preparation materials:
-    - STAR behavioral questions mapped to candidate projects
-    - High-probability technical domain questions
-    - Strategic questions to ask the interviewer
-    Powered by the Universal LLM Gateway (OpenAI, Claude, Gemini, Custom LLM)
-    with structured fallback dossiers.
+    Generates tailored interview preparation materials from real job descriptions
+    and the candidate's real CandidateProfile (LLM-synthesized when configured,
+    or dynamically grounded in actual job tags and candidate experience offline).
     """
 
     async def prepare_interview_dossier(self, job: Dict[str, Any], profile: Dict[str, Any]) -> Dict[str, Any]:
-        company = job.get("company", "Target Company")
-        title = job.get("title", "Software Engineer")
-        skills = [s.get("name") if isinstance(s, dict) else str(s) for s in profile.get("skills", [])[:5]]
+        company = job.get("company") or "Target Company"
+        title = job.get("title") or "Role"
+        description = (job.get("description") or "")[:1500]
+        tags: List[str] = [str(t) for t in (job.get("tags") or []) if t]
+        skills = extract_skill_names(profile.get("skills"), limit=8)
+        experiences = profile.get("experience") or []
 
-        # Attempt dynamic LLM generation
         provider = llm_gateway.get_active_provider()
         if provider != "builtin":
             prompt = (
-                f"Prepare an interview dossier for a candidate applying for {title} at {company}.\n"
+                f"Prepare an interview dossier for a candidate applying to {title} at {company}.\n"
+                f"Job Description: {description}\n"
+                f"Job Tags: {', '.join(tags)}\n"
                 f"Candidate Skills: {', '.join(skills)}\n"
-                f"Candidate Summary: {profile.get('summary')}\n"
-                f"Return a JSON object with keys: company_overview (string), questions_to_ask_interviewer (array of 3 strings)."
+                f"Candidate Experience: {json.dumps(experiences[:3])}\n"
+                f"Candidate Summary: {profile.get('summary') or ''}\n\n"
+                "Return strictly valid JSON with keys:\n"
+                "- company_overview (string summarizing role scope from job description)\n"
+                "- star_stories (array of 2 objects with keys: question, situation, task, action, result grounded in candidate experience)\n"
+                "- technical_questions (array of 2 objects with keys: topic, question, talking_points (array of strings))\n"
+                "- questions_to_ask_interviewer (array of 3 strings tailored to this role & company)."
             )
-            llm_text = await llm_gateway.generate_completion(prompt, temperature=0.3, max_tokens=500)
+            llm_text = await llm_gateway.generate_completion(prompt, temperature=0.3, max_tokens=1100)
             if llm_text:
                 try:
-                    # Clean markdown code block if present
                     cleaned = llm_text.strip().replace("```json", "").replace("```", "").strip()
                     parsed = json.loads(cleaned)
                     return {
                         "company": company,
                         "role_title": title,
-                        "company_overview": parsed.get("company_overview", f"{company} is actively scaling engineering operations."),
-                        "star_stories": self._get_default_star_stories(),
-                        "technical_questions": self._get_default_technical_questions(skills),
-                        "questions_to_ask_interviewer": parsed.get("questions_to_ask_interviewer", self._get_default_reverse_questions(title, company))
+                        "company_overview": parsed.get("company_overview") or self._build_overview(company, title, description),
+                        "star_stories": parsed.get("star_stories") or self._build_star_stories(experiences, skills, title),
+                        "technical_questions": parsed.get("technical_questions") or self._build_technical_questions(tags, skills, title),
+                        "questions_to_ask_interviewer": parsed.get("questions_to_ask_interviewer") or self._build_reverse_questions(title, company, tags),
                     }
                 except Exception:
                     pass
 
-        # Ground-truth domain fallback
         return {
             "company": company,
             "role_title": title,
-            "company_overview": f"{company} is seeking an experienced {title} to build resilient, distributed systems and collaborate cross-functionally.",
-            "star_stories": self._get_default_star_stories(),
-            "technical_questions": self._get_default_technical_questions(skills),
-            "questions_to_ask_interviewer": self._get_default_reverse_questions(title, company)
+            "company_overview": self._build_overview(company, title, description),
+            "star_stories": self._build_star_stories(experiences, skills, title),
+            "technical_questions": self._build_technical_questions(tags, skills, title),
+            "questions_to_ask_interviewer": self._build_reverse_questions(title, company, tags),
         }
 
-    def _get_default_star_stories(self) -> List[Dict[str, str]]:
+    def _build_overview(self, company: str, title: str, description: str) -> str:
+        if description:
+            snippet = description[:260].rstrip()
+            return f"{company} — {title}: {snippet}..."
+        return f"{company} is hiring for {title}. Review the job requirements and align your core experience."
+
+    def _build_star_stories(
+        self, experiences: List[Dict[str, Any]], skills: List[str], title: str
+    ) -> List[Dict[str, str]]:
+        stories: List[Dict[str, str]] = []
+        for exp in experiences[:2]:
+            company = exp.get("company") or "your previous team"
+            role = exp.get("role") or "engineer"
+            bullets = exp.get("bullets") or []
+            highlight = bullets[0] if bullets else f"Delivered key initiatives as {role} at {company}."
+            stories.append({
+                "question": f"Walk through an impactful project from your time as {role} at {company}.",
+                "situation": f"While serving as {role} at {company} ({exp.get('dates', 'recent tenure')}).",
+                "task": f"Needed to deliver reliable outcomes relevant to {title}.",
+                "action": highlight,
+                "result": "Explain the measurable impact (latency, revenue, reliability, or delivery speed) you achieved.",
+            })
+
+        if not stories:
+            skill_label = ", ".join(skills[:3]) if skills else "your core stack"
+            stories.append({
+                "question": f"Describe a complex technical challenge you solved using {skill_label}.",
+                "situation": "Add your Work Experience entries in Master Profile to auto-populate project-specific STAR stories.",
+                "task": f"Align your real project context with the requirements of {title}.",
+                "action": f"Detail the architectural trade-offs and implementation steps you took with {skill_label}.",
+                "result": "Quantify the final outcome with real metrics from your work.",
+            })
+        return stories
+
+    def _build_technical_questions(
+        self, tags: List[str], skills: List[str], title: str
+    ) -> List[Dict[str, Any]]:
+        focus_areas = tags[:2] if tags else (skills[:2] if skills else ["System Architecture"])
+        questions = []
+        for topic in focus_areas:
+            questions.append({
+                "topic": topic,
+                "question": f"How have you applied {topic} in production environments relevant to {title}?",
+                "talking_points": [
+                    f"Core design patterns and trade-offs in {topic}",
+                    "Debugging, testing, and observability practices",
+                    "Performance bottlenecks and scaling considerations",
+                ],
+            })
+        return questions
+
+    def _build_reverse_questions(self, title: str, company: str, tags: List[str]) -> List[str]:
+        stack_note = f" (especially around {', '.join(tags[:2])})" if tags else ""
         return [
-            {
-                "question": "Tell me about a challenging technical problem you solved at scale.",
-                "situation": "Our high-throughput data processing pipeline began experiencing latency spikes during peak workloads.",
-                "task": "Identify the bottleneck and redesign the ingestion flow to maintain sub-second SLA.",
-                "action": "Profiled query plans, transitioned to asynchronous batch processing, and introduced a Redis caching layer.",
-                "result": "Reduced P99 latency by 68% and eliminated service degradation."
-            },
-            {
-                "question": "How do you navigate tight deadlines and conflicting technical requirements?",
-                "situation": "A critical product launch deadline shifted up by two weeks while scope was still expanding.",
-                "task": "Align stakeholders on MVP scope without compromising code quality or reliability.",
-                "action": "Led a priority matrix triage with the PM, modularized delivery into 2 phases, and automated testing.",
-                "result": "Shipped Phase 1 on time with zero production incidents."
-            }
+            f"What does success look like in the first 90 days for the {title} role at {company}?",
+            f"What are the biggest technical challenges the team is currently tackling{stack_note}?",
+            f"How does the {company} engineering team collaborate between product, infra, and deployment cycles?",
         ]
 
-    def _get_default_technical_questions(self, skills: List[str]) -> List[Dict[str, Any]]:
-        primary_skill = skills[0] if skills else "Python"
-        return [
-            {
-                "topic": "Architecture & Concurrency",
-                "question": f"How would you design a rate-limited, distributed scraper or data pipeline in {primary_skill}?",
-                "talking_points": ["Token bucket rate limiting", "Headless browser session pooling", "Worker queue backpressure", "Proxy rotation"]
-            },
-            {
-                "topic": "Database & Indexing",
-                "question": "How do vector databases (like pgvector) handle approximate nearest neighbor (ANN) search versus exact HNSW?",
-                "talking_points": ["HNSW vs IVFFlat indexing", "Tradeoff between recall rate and query latency", "Memory footprint"]
-            }
-        ]
-
-    def _get_default_reverse_questions(self, title: str, company: str) -> List[str]:
-        return [
-            f"What does the engineering cadence and deployment lifecycle look like for the {title} team at {company}?",
-            "What is the single biggest technical hurdle the team is planning to tackle in the next 2 quarters?",
-            "How does engineering collaborate with product to balance technical debt against new feature delivery?"
-        ]
 
 interview_agent = InterviewAgent()

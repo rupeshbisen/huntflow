@@ -1,7 +1,8 @@
 import os
 from typing import Optional
-from playwright.async_api import async_playwright, Browser, BrowserContext
+from playwright.async_api import async_playwright, Browser, BrowserContext, Playwright
 from backend.app.core.config import settings
+from backend.app.automation.session_store import session_store
 
 class BrowserManager:
     """
@@ -9,10 +10,9 @@ class BrowserManager:
     realistic user agents, and persistent session cookie directories.
     """
     def __init__(self):
-        self.playwright = None
+        self.playwright: Optional[Playwright] = None
         self.browser: Optional[Browser] = None
-        self.sessions_dir = os.path.join(os.getcwd(), "data", "sessions")
-        os.makedirs(self.sessions_dir, exist_ok=True)
+        self.sessions_dir = session_store.sessions_dir
 
     async def initialize(self):
         if not self.playwright:
@@ -20,6 +20,7 @@ class BrowserManager:
 
     async def get_context(self, platform_key: str = "generic") -> BrowserContext:
         await self.initialize()
+        assert self.playwright is not None
         if not self.browser or not self.browser.is_connected():
             self.browser = await self.playwright.chromium.launch(
                 headless=settings.PLAYWRIGHT_HEADLESS,
@@ -31,6 +32,7 @@ class BrowserManager:
                     "--window-size=1280,800"
                 ]
             )
+        assert self.browser is not None
 
         storage_file = os.path.join(self.sessions_dir, f"{platform_key}_state.json")
         storage_state = storage_file if os.path.exists(storage_file) else None

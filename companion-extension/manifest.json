@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "HuntFlow Companion — Session Sync",
+  "version": "1.0.0",
+  "description": "1-Click sync authenticated job portal sessions (supports Google OAuth, Apple Sign-In & 2FA) to your HuntFlow 24/7 AI engine.",
+  "permissions": [
+    "cookies",
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "*://*.linkedin.com/*",
+    "*://*.naukri.com/*",
+    "*://*.indeed.com/*",
+    "*://*.glassdoor.com/*",
+    "*://*.upwork.com/*",
+    "*://*.jobright.ai/*",
+    "*://*.monster.com/*",
+    "*://*.workindia.in/*",
+    "http://localhost:8000/*",
+    "http://127.0.0.1:8000/*",
+    "https://*/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Sync Portals to HuntFlow"
+  }
+}

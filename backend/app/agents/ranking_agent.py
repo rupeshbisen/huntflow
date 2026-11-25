@@ -1,6 +1,7 @@
 import numpy as np
 from typing import Dict, Any, List
 from backend.app.agents.embedding_engine import embedding_engine
+from backend.app.core.utils import extract_skill_names
 
 class JobRankingAgent:
     """
@@ -10,10 +11,10 @@ class JobRankingAgent:
 
     async def rank_job(self, job_data: Dict[str, Any], profile_data: Dict[str, Any]) -> Dict[str, Any]:
         # 1. Text representations
-        job_text = f"{job_data.get('title', '')} {job_data.get('company', '')} {job_data.get('description', '')} {' '.join(job_data.get('tags', []))}"
+        tags_str = " ".join(str(t) for t in (job_data.get("tags") or []) if t)
+        job_text = f"{job_data.get('title', '')} {job_data.get('company', '')} {job_data.get('description', '')} {tags_str}"
         
-        skills = profile_data.get("skills", [])
-        skill_names = [s.get("name", "") if isinstance(s, dict) else str(s) for s in skills]
+        skill_names = extract_skill_names(profile_data.get("skills"))
         profile_text = f"{profile_data.get('headline', '')} {profile_data.get('summary', '')} {' '.join(skill_names)}"
 
         # 2. Vector Embeddings

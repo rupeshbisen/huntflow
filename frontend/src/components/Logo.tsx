@@ -34,7 +34,8 @@ export const Logo: React.FC<LogoProps> = ({
         alt="HuntFlow Logo"
         width={dimensions[size].width}
         height={dimensions[size].height}
-        className="h-10 w-auto max-h-10 object-contain rounded-xl"
+        style={{ width: "auto", height: dimensions[size].height }}
+        className="object-contain rounded-xl"
         priority
       />
 
