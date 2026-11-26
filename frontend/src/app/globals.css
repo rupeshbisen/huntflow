@@ -1,179 +1,181 @@
-@import url('https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,500;0,6..96,600;0,6..96,700;1,6..96,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
 :root {
   /* ============================================================
-     ESPRESSO VELVET DESIGN SYSTEM TOKENS (SPECIFICATION)
+     OBSIDIAN CARBON & COPPER-GOLD FOCUS DESIGN SYSTEM
      ============================================================ */
-  --surface: #181211;
-  --surface-dim: #181211;
-  --surface-bright: #3f3836;
-  --surface-container-lowest: #120d0c;
-  --surface-container-low: #201a19;
-  --surface-container: #241e1d;
-  --surface-container-high: #2f2827;
-  --surface-container-highest: #3a3332;
-  --surface-variant: #3a3332;
+  --surface: #090a0f;
+  --surface-dim: #07080c;
+  --surface-bright: #1c202e;
+  --surface-container-lowest: #050609;
+  --surface-container-low: #10121a;
+  --surface-container: #141722;
+  --surface-container-high: #1a1e2c;
+  --surface-container-highest: #222738;
+  --surface-variant: #222738;
 
-  --on-surface: #ece0de;
-  --on-surface-variant: #d3c3be;
-  --inverse-surface: #ece0de;
-  --inverse-on-surface: #362f2e;
+  --on-surface: #f4f4f7;
+  --on-surface-variant: #b8bccd;
+  --inverse-surface: #f4f4f7;
+  --inverse-on-surface: #141722;
 
-  --outline: #9c8e89;
-  --outline-variant: #4f4440;
-  --surface-tint: #e2bfb2;
+  --outline: #8a8fa6;
+  --outline-variant: #272b3c;
+  --surface-tint: #f2b48d;
 
-  --primary: #e2bfb2;
-  --on-primary: #412b23;
-  --primary-container: #c1a094;
-  --on-primary-container: #4e372e;
-  --inverse-primary: #73584e;
+  --primary: #f2b48d;
+  --on-primary: #090a0f;
+  --primary-container: #e39364;
+  --on-primary-container: #090a0f;
+  --inverse-primary: #b86c42;
 
-  --secondary: #eabcaf;
-  --on-secondary: #462920;
-  --secondary-container: #624137;
-  --on-secondary-container: #dbaea2;
+  --secondary: #34d399;
+  --on-secondary: #06281c;
+  --secondary-container: #0f3a2c;
+  --on-secondary-container: #6ee7b7;
 
-  --tertiary: #e6bdb5;
-  --on-tertiary: #442a25;
-  --tertiary-container: #c49e96;
-  --on-tertiary-container: #513530;
+  --tertiary: #38bdf8;
+  --on-tertiary: #082f49;
+  --tertiary-container: #0c4a6e;
+  --on-tertiary-container: #bae6fd;
 
-  --error: #ffb4ab;
-  --on-error: #690005;
-  --error-container: #93000a;
-  --on-error-container: #ffdad6;
+  --error: #f87171;
+  --on-error: #450a0a;
+  --error-container: #7f1d1d;
+  --on-error-container: #fecaca;
 
-  --primary-fixed: #ffdbce;
-  --primary-fixed-dim: #e2bfb2;
-  --on-primary-fixed: #2a170f;
-  --on-primary-fixed-variant: #5a4138;
+  --primary-fixed: #fde2d2;
+  --primary-fixed-dim: #f2b48d;
+  --on-primary-fixed: #1a0f08;
+  --on-primary-fixed-variant: #4a2a18;
 
-  --secondary-fixed: #ffdbd1;
-  --secondary-fixed-dim: #eabcaf;
-  --on-secondary-fixed: #2e150d;
-  --on-secondary-fixed-variant: #5f3f35;
+  --secondary-fixed: #d1fae5;
+  --secondary-fixed-dim: #6ee7b7;
+  --on-secondary-fixed: #042f2e;
+  --on-secondary-fixed-variant: #065f46;
 
-  --tertiary-fixed: #ffdad3;
-  --tertiary-fixed-dim: #e6bdb5;
-  --on-tertiary-fixed: #2c1611;
-  --on-tertiary-fixed-variant: #5c403a;
+  --tertiary-fixed: #e0f2fe;
+  --tertiary-fixed-dim: #7dd3fc;
+  --on-tertiary-fixed: #082f49;
+  --on-tertiary-fixed-variant: #0369a1;
 
-  --background: #181211;
-  --on-background: #ece0de;
+  --background: #090a0f;
+  --on-background: #f4f4f7;
 
-  /* Core Swatches */
-  --neutral-dark: #211b1a;
-  --surface-elevation: #382a28;
-  --tertiary-accent: #60433d;
-  --secondary-accent: #916b60;
-  --primary-accent: #c1a094;
-  --light-contrast: #e8d8ce;
-  --input-base: #2b201f;
+  /* Semantic Aliases */
+  --neutral-dark: #090a0f;
+  --surface-elevation: #141722;
+  --tertiary-accent: #292e40;
+  --secondary-accent: #6c728a;
+  --primary-accent: #e39364;
+  --light-contrast: #ffffff;
+  --input-base: #0d0f17;
 
   /* Typography */
-  --font-display: 'Bodoni Moda', Georgia, serif;
-  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --font-label: 'Space Grotesk', system-ui, sans-serif;
-  --font-mono: 'Space Grotesk', monospace;
+  --font-display: var(--font-space), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  --font-label: var(--font-space), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
 }
 
 @theme {
-  --color-surface: #181211;
-  --color-surface-dim: #181211;
-  --color-surface-bright: #3f3836;
-  --color-surface-container-lowest: #120d0c;
-  --color-surface-container-low: #201a19;
-  --color-surface-container: #241e1d;
-  --color-surface-container-high: #2f2827;
-  --color-surface-container-highest: #3a3332;
-  --color-surface-variant: #3a3332;
+  --color-surface: #090a0f;
+  --color-surface-dim: #07080c;
+  --color-surface-bright: #1c202e;
+  --color-surface-container-lowest: #050609;
+  --color-surface-container-low: #10121a;
+  --color-surface-container: #141722;
+  --color-surface-container-high: #1a1e2c;
+  --color-surface-container-highest: #222738;
+  --color-surface-variant: #222738;
 
-  --color-on-surface: #ece0de;
-  --color-on-surface-variant: #d3c3be;
-  --color-inverse-surface: #ece0de;
-  --color-inverse-on-surface: #362f2e;
+  --color-on-surface: #f4f4f7;
+  --color-on-surface-variant: #b8bccd;
+  --color-inverse-surface: #f4f4f7;
+  --color-inverse-on-surface: #141722;
 
-  --color-outline: #9c8e89;
-  --color-outline-variant: #4f4440;
-  --color-surface-tint: #e2bfb2;
+  --color-outline: #8a8fa6;
+  --color-outline-variant: #272b3c;
+  --color-surface-tint: #f2b48d;
 
-  --color-primary: #e2bfb2;
-  --color-on-primary: #412b23;
-  --color-primary-container: #c1a094;
-  --color-on-primary-container: #4e372e;
-  --color-inverse-primary: #73584e;
+  --color-primary: #f2b48d;
+  --color-on-primary: #090a0f;
+  --color-primary-container: #e39364;
+  --color-on-primary-container: #090a0f;
+  --color-inverse-primary: #b86c42;
 
-  --color-secondary: #eabcaf;
-  --color-on-secondary: #462920;
-  --color-secondary-container: #624137;
-  --color-on-secondary-container: #dbaea2;
+  --color-secondary: #34d399;
+  --color-on-secondary: #06281c;
+  --color-secondary-container: #0f3a2c;
+  --color-on-secondary-container: #6ee7b7;
 
-  --color-tertiary: #e6bdb5;
-  --color-on-tertiary: #442a25;
-  --color-tertiary-container: #c49e96;
-  --color-on-tertiary-container: #513530;
+  --color-tertiary: #38bdf8;
+  --color-on-tertiary: #082f49;
+  --color-tertiary-container: #0c4a6e;
+  --color-on-tertiary-container: #bae6fd;
 
-  --color-error: #ffb4ab;
-  --color-on-error: #690005;
-  --color-error-container: #93000a;
-  --color-on-error-container: #ffdad6;
+  --color-error: #f87171;
+  --color-on-error: #450a0a;
+  --color-error-container: #7f1d1d;
+  --color-on-error-container: #fecaca;
 
-  --color-primary-fixed: #ffdbce;
-  --color-primary-fixed-dim: #e2bfb2;
-  --color-on-primary-fixed: #2a170f;
-  --color-on-primary-fixed-variant: #5a4138;
+  --color-primary-fixed: #fde2d2;
+  --color-primary-fixed-dim: #f2b48d;
+  --color-on-primary-fixed: #1a0f08;
+  --color-on-primary-fixed-variant: #4a2a18;
 
-  --color-secondary-fixed: #ffdbd1;
-  --color-secondary-fixed-dim: #eabcaf;
-  --color-on-secondary-fixed: #2e150d;
-  --color-on-secondary-fixed-variant: #5f3f35;
+  --color-secondary-fixed: #d1fae5;
+  --color-secondary-fixed-dim: #6ee7b7;
+  --color-on-secondary-fixed: #042f2e;
+  --color-on-secondary-fixed-variant: #065f46;
 
-  --color-tertiary-fixed: #ffdad3;
-  --color-tertiary-fixed-dim: #e6bdb5;
-  --color-on-tertiary-fixed: #2c1611;
-  --color-on-tertiary-fixed-variant: #5c403a;
+  --color-tertiary-fixed: #e0f2fe;
+  --color-tertiary-fixed-dim: #7dd3fc;
+  --color-on-tertiary-fixed: #082f49;
+  --color-on-tertiary-fixed-variant: #0369a1;
 
-  --color-background: #181211;
-  --color-on-background: #ece0de;
+  --color-background: #090a0f;
+  --color-on-background: #f4f4f7;
 
-  /* Core Swatches & Aliases */
-  --color-neutral-dark: #211b1a;
-  --color-surface-elevation: #382a28;
-  --color-tertiary-accent: #60433d;
-  --color-secondary-accent: #916b60;
-  --color-primary-accent: #c1a094;
-  --color-light-contrast: #e8d8ce;
-  --color-input-base: #2b201f;
+  --color-neutral-dark: #090a0f;
+  --color-surface-elevation: #141722;
+  --color-tertiary-accent: #292e40;
+  --color-secondary-accent: #6c728a;
+  --color-primary-accent: #e39364;
+  --color-light-contrast: #ffffff;
+  --color-input-base: #0d0f17;
 
-  --color-espresso: #211b1a;
-  --color-mocha: #382a28;
-  --color-cocoa: #60433d;
-  --color-taupe: #916b60;
-  --color-clay: #c1a094;
-  --color-linen: #e8d8ce;
+  /* Legacy color aliases mapped cleanly */
+  --color-espresso: #090a0f;
+  --color-mocha: #141722;
+  --color-cocoa: #292e40;
+  --color-taupe: #8a8fa6;
+  --color-clay: #e39364;
+  --color-linen: #f4f4f7;
 
   /* Typography */
-  --font-display: 'Bodoni Moda', Georgia, serif;
-  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --font-label: 'Space Grotesk', system-ui, sans-serif;
-  --font-mono: 'Space Grotesk', monospace;
+  --font-display: var(--font-space), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  --font-label: var(--font-space), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
 
-  /* Radii */
+  /* Crisp SaaS Radii */
   --radius-sm: 0.5rem;
-  --radius-default: 1rem;
-  --radius-md: 1.5rem;
-  --radius-lg: 2rem;
-  --radius-xl: 3rem;
+  --radius-default: 0.75rem;
+  --radius-md: 1rem;
+  --radius-lg: 1.25rem;
+  --radius-xl: 1.5rem;
   --radius-full: 9999px;
 }
 
 /* ============================================================
-   ROOT BASE & RESET
+   ROOT BASE, AMBIENT DEPTH & KEYBOARD FOCUSABILITY
    ============================================================ */
 body {
   background-color: var(--surface);
+  background-image:
+    radial-gradient(ellipse 75% 40% at 50% -10%, rgba(227, 147, 100, 0.08), transparent 70%),
+    radial-gradient(ellipse 50% 35% at 90% 5%, rgba(56, 189, 248, 0.04), transparent 70%);
   color: var(--on-surface);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -181,85 +183,89 @@ body {
 }
 
 ::selection {
-  background-color: var(--primary-container);
-  color: var(--neutral-dark);
+  background-color: rgba(227, 147, 100, 0.35);
+  color: #ffffff;
+}
+
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid rgba(242, 180, 141, 0.9);
+  outline-offset: 2px;
 }
 
 /* ============================================================
-   TYPOGRAPHY HIERARCHY (EXACT SPECIFICATION)
+   MODERN TYPOGRAPHY HIERARCHY
    ============================================================ */
 .font-display-lg {
   font-family: var(--font-display);
-  font-size: 36px;
-  line-height: 44px;
-  letter-spacing: -0.01em;
-  font-weight: 400;
+  font-size: 32px;
+  line-height: 40px;
+  letter-spacing: -0.025em;
+  font-weight: 700;
 }
 @media (min-width: 768px) {
   .font-display-lg {
-    font-size: 56px;
-    line-height: 64px;
-    letter-spacing: -0.02em;
+    font-size: 44px;
+    line-height: 52px;
   }
 }
 
 .font-headline-lg {
   font-family: var(--font-display);
-  font-size: 28px;
-  line-height: 36px;
-  letter-spacing: 0em;
-  font-weight: 400;
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -0.02em;
+  font-weight: 600;
 }
 @media (min-width: 768px) {
   .font-headline-lg {
-    font-size: 40px;
-    line-height: 48px;
-    letter-spacing: -0.01em;
+    font-size: 30px;
+    line-height: 38px;
   }
 }
 
 .font-headline-md {
   font-family: var(--font-display);
-  font-size: 28px;
-  line-height: 36px;
-  font-weight: 500;
+  font-size: 21px;
+  line-height: 28px;
+  letter-spacing: -0.015em;
+  font-weight: 600;
 }
 
 .font-headline-sm {
   font-family: var(--font-display);
-  font-size: 22px;
-  line-height: 30px;
-  font-weight: 500;
+  font-size: 16px;
+  line-height: 23px;
+  letter-spacing: -0.01em;
+  font-weight: 600;
 }
 
 .font-body-lg {
   font-family: var(--font-sans);
-  font-size: 18px;
-  line-height: 28px;
+  font-size: 16px;
+  line-height: 25px;
   font-weight: 400;
 }
 
 .font-body-md {
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 24px;
+  font-size: 14px;
+  line-height: 22px;
   font-weight: 400;
 }
 
 .font-body-sm {
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 20px;
+  line-height: 19px;
   font-weight: 400;
 }
 
 .font-label-lg {
   font-family: var(--font-label);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 18px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
 .font-label-md {
@@ -267,97 +273,94 @@ body {
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
 }
 
 .font-label-sm {
   font-family: var(--font-label);
-  font-size: 10px;
-  line-height: 14px;
+  font-size: 11px;
+  line-height: 15px;
   font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
 /* ============================================================
-   ELEVATION & TONAL DEPTH SPECIFICATION
+   ELEVATION & FOCUSABLE SURFACES
    ============================================================ */
-/* Level 0: Canvas Base */
 .elevation-0 {
   background-color: var(--neutral-dark);
 }
 
-/* Level 1: Card & Module Surface (#382A28) */
 .elevation-1,
 .card-luxury {
   background-color: var(--surface-elevation);
-  border-radius: 2rem;
-  border: 1px solid rgba(193, 160, 148, 0.12);
-  box-shadow: 0 12px 32px -8px rgba(18, 12, 11, 0.6);
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 12px 28px -10px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .card-luxury-hover {
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
-.card-luxury-hover:hover {
+.card-luxury-hover:hover,
+.card-luxury-hover:focus-within {
   background-color: var(--surface-bright);
-  border-color: rgba(226, 191, 178, 0.25);
+  border-color: rgba(242, 180, 141, 0.42);
   transform: translateY(-2px);
-  box-shadow: 0 20px 40px -12px rgba(10, 6, 5, 0.8);
+  box-shadow:
+    0 20px 36px -14px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(242, 180, 141, 0.16);
 }
 
-/* Level 2: Popovers, Flyouts, Menus */
 .elevation-2,
 .popover-luxury {
   background-color: var(--surface-container-high);
-  border: 1px solid rgba(193, 160, 148, 0.22);
-  box-shadow: 0 24px 48px -12px rgba(10, 6, 5, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.85);
 }
 
-/* Level 3: Modals & Focus Dialogs */
 .modal-curtain {
-  background-color: rgba(33, 27, 26, 0.85);
-  backdrop-filter: blur(8px);
+  background-color: rgba(5, 6, 9, 0.78);
+  backdrop-filter: blur(10px);
 }
 
 .elevation-3,
 .modal-surface {
-  background-color: var(--surface-elevation);
-  border: 1px solid rgba(193, 160, 148, 0.22);
-  border-radius: 2rem;
-  box-shadow: 0 24px 48px -12px rgba(10, 6, 5, 0.85);
+  background-color: #131621;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 1.25rem;
+  box-shadow: 0 28px 60px -12px rgba(0, 0, 0, 0.9);
 }
 
 /* ============================================================
-   BUTTONS (SPECIFICATION)
+   BUTTONS
    ============================================================ */
 .btn-primary,
 .btn-primary-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  border-radius: 9999px;
-  background-color: var(--primary-container);
-  color: var(--neutral-dark);
+  gap: 0.45rem;
+  border-radius: 0.75rem;
+  background: linear-gradient(135deg, #f5be99 0%, #e18d5b 100%);
+  color: #090a0f;
   font-family: var(--font-label);
   font-size: 13px;
   font-weight: 600;
   line-height: 16px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  padding: 0.75rem 1.75rem;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  box-shadow: 0 4px 14px rgba(193, 160, 148, 0.2);
-  border: 1px solid transparent;
+  padding: 0.6rem 1.15rem;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 4px 16px -2px rgba(227, 147, 100, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   cursor: pointer;
 }
 .btn-primary:hover:not(:disabled),
 .btn-primary-pill:hover:not(:disabled) {
-  background-color: var(--light-contrast);
-  color: var(--neutral-dark);
-  box-shadow: 0 6px 20px rgba(232, 216, 206, 0.3);
+  background: linear-gradient(135deg, #f8ccae 0%, #ea9d6e 100%);
+  color: #090a0f;
+  box-shadow: 0 8px 24px -2px rgba(227, 147, 100, 0.48);
   transform: translateY(-1px);
 }
 .btn-primary:disabled,
@@ -372,26 +375,24 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  border-radius: 9999px;
-  background-color: transparent;
-  border: 1px solid var(--secondary-accent);
-  color: var(--light-contrast);
+  gap: 0.45rem;
+  border-radius: 0.75rem;
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--on-surface);
   font-family: var(--font-label);
   font-size: 13px;
   font-weight: 500;
   line-height: 16px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  padding: 0.75rem 1.5rem;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 0.6rem 1rem;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   cursor: pointer;
 }
 .btn-secondary:hover:not(:disabled),
 .btn-secondary-pill:hover:not(:disabled) {
-  background-color: rgba(145, 107, 96, 0.15);
-  border-color: var(--primary-container);
-  color: var(--on-surface);
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(242, 180, 141, 0.45);
+  color: #ffffff;
   transform: translateY(-1px);
 }
 .btn-secondary:disabled,
@@ -408,129 +409,111 @@ body {
   justify-content: center;
   gap: 0.375rem;
   background-color: transparent;
-  color: var(--primary-container);
+  color: var(--on-surface-variant);
   font-family: var(--font-label);
   font-size: 13px;
   font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  position: relative;
-  padding: 0.5rem 0.75rem;
-  transition: color 0.2s ease;
+  border-radius: 0.5rem;
+  padding: 0.45rem 0.75rem;
+  transition: color 0.15s ease, background-color 0.15s ease;
   cursor: pointer;
-}
-.btn-ghost::after,
-.btn-tertiary::after {
-  content: '';
-  position: absolute;
-  bottom: 2px;
-  left: 50%;
-  width: 0;
-  height: 1px;
-  background-color: var(--primary-container);
-  transition: all 0.25s ease;
-  transform: translateX(-50%);
-}
-.btn-ghost:hover::after,
-.btn-tertiary:hover::after {
-  width: 80%;
 }
 .btn-ghost:hover,
 .btn-tertiary:hover {
-  color: var(--light-contrast);
+  color: var(--on-surface);
+  background-color: rgba(255, 255, 255, 0.05);
 }
 
 /* ============================================================
-   CHIPS & BADGES (SPECIFICATION)
+   CHIPS & BADGES
    ============================================================ */
 .chip-luxury,
 .chip-luxury-pill,
 .chip-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
-  border-radius: 9999px;
-  padding: 0.375rem 1rem;
-  background-color: var(--surface-elevation);
-  border: 1px solid var(--tertiary-accent);
-  color: var(--light-contrast);
+  gap: 0.35rem;
+  border-radius: 0.5rem;
+  padding: 0.28rem 0.65rem;
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--on-surface-variant);
   font-family: var(--font-label);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
-  line-height: 14px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  transition: all 0.2s ease;
+  line-height: 15px;
+  transition: all 0.15s ease;
 }
 .chip-luxury:hover,
 .chip-luxury-pill:hover,
 .chip-pill:hover {
-  border-color: var(--secondary-accent);
-  background-color: var(--surface-container-high);
+  border-color: rgba(242, 180, 141, 0.4);
+  background-color: rgba(255, 255, 255, 0.08);
+  color: var(--on-surface);
 }
 .chip-luxury.selected,
 .chip-luxury-pill.selected,
 .chip-pill.selected {
-  background-color: var(--secondary-accent);
-  border-color: var(--primary-container);
-  color: var(--neutral-dark);
+  background-color: rgba(227, 147, 100, 0.16);
+  border-color: rgba(242, 180, 141, 0.65);
+  color: var(--primary);
   font-weight: 600;
 }
 
 /* ============================================================
-   INPUT FIELDS (SPECIFICATION)
+   INPUT FIELDS
    ============================================================ */
 .input-luxury,
 .input-luxury-pill {
   background-color: var(--input-base);
-  border: 1px solid var(--tertiary-accent);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--on-surface);
-  border-radius: 9999px;
-  padding: 0.625rem 1.25rem;
-  font-size: 14px;
+  border-radius: 0.75rem;
+  padding: 0.6rem 1rem;
+  font-size: 13.5px;
   font-family: var(--font-sans);
-  transition: all 0.2s ease;
+  transition: all 0.15s ease;
 }
 .input-luxury:focus,
 .input-luxury-pill:focus {
-  border-color: var(--primary-container);
-  box-shadow: 0 0 0 3px rgba(193, 160, 148, 0.15);
+  border-color: rgba(242, 180, 141, 0.75);
+  box-shadow: 0 0 0 3px rgba(227, 147, 100, 0.16);
   outline: none;
 }
 .input-luxury::placeholder,
 .input-luxury-pill::placeholder {
-  color: var(--secondary-accent);
+  color: var(--outline);
 }
 
 .input-luxury-rounded {
   background-color: var(--input-base);
-  border: 1px solid var(--tertiary-accent);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--on-surface);
-  border-radius: 1.5rem;
-  padding: 0.75rem 1.25rem;
-  font-size: 14px;
+  border-radius: 0.75rem;
+  padding: 0.65rem 1rem;
+  font-size: 13.5px;
   font-family: var(--font-sans);
-  transition: all 0.2s ease;
+  transition: all 0.15s ease;
 }
 .input-luxury-rounded:focus {
-  border-color: var(--primary-container);
-  box-shadow: 0 0 0 3px rgba(193, 160, 148, 0.15);
+  border-color: rgba(242, 180, 141, 0.75);
+  box-shadow: 0 0 0 3px rgba(227, 147, 100, 0.16);
   outline: none;
 }
 .input-luxury-rounded::placeholder {
-  color: var(--secondary-accent);
+  color: var(--outline);
 }
 
 /* ============================================================
-   CHECKBOXES & RADIOS (SPECIFICATION)
+   CHECKBOXES & RADIOS
    ============================================================ */
 .checkbox-luxury {
   appearance: none;
   width: 1.125rem;
   height: 1.125rem;
-  border-radius: 6px;
-  background-color: var(--surface-elevation);
-  border: 1px solid var(--tertiary-accent);
+  border-radius: 5px;
+  background-color: var(--input-base);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   cursor: pointer;
   display: inline-grid;
   place-content: center;
@@ -558,8 +541,8 @@ body {
   width: 1.125rem;
   height: 1.125rem;
   border-radius: 9999px;
-  background-color: var(--surface-elevation);
-  border: 1px solid var(--tertiary-accent);
+  background-color: var(--input-base);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   cursor: pointer;
   display: inline-grid;
   place-content: center;
@@ -576,18 +559,18 @@ body {
 }
 .radio-luxury:checked {
   border-color: var(--primary-container);
-  box-shadow: 0 0 0 2px rgba(193, 160, 148, 0.3);
+  box-shadow: 0 0 0 2px rgba(227, 147, 100, 0.25);
 }
 .radio-luxury:checked::before {
   transform: scale(1);
 }
 
 /* ============================================================
-   BESPOKE ELEMENTS: TASTING STRIPS & LUXURY SEPARATORS
+   SEPARATORS & MATCH METER TRACK
    ============================================================ */
 .luxury-separator {
   height: 1px;
-  background: linear-gradient(90deg, transparent 0%, var(--tertiary-accent) 50%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.1) 50%, transparent 100%);
   width: 100%;
 }
 
@@ -597,10 +580,10 @@ body {
   gap: 0.25rem;
 }
 .tasting-pill-segment {
-  height: 0.375rem;
+  height: 0.25rem;
   flex: 1;
   border-radius: 9999px;
-  background-color: var(--input-base);
+  background-color: rgba(255, 255, 255, 0.08);
   transition: background-color 0.2s ease;
 }
 .tasting-pill-segment.active {
@@ -608,7 +591,7 @@ body {
 }
 
 /* ============================================================
-   CUSTOM SCROLLBARS (ESPRESSO ROAST SPECTRUM)
+   CUSTOM SCROLLBARS
    ============================================================ */
 .terminal-scroll::-webkit-scrollbar,
 ::-webkit-scrollbar {

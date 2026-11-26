@@ -29,13 +29,16 @@ export const Navbar: React.FC<NavbarProps> = ({
   isHunting,
 }) => {
   return (
-    <header className="sticky top-0 z-40 px-6 py-3.5 bg-surface/95 backdrop-blur-md border-b border-outline-variant/40 shadow-sm">
-      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090a0f]/85 backdrop-blur-xl">
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-10 min-h-16 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
         {/* Brand */}
-        <Logo size="md" />
+        <Logo size="sm" />
 
-        {/* Navigation Tabs - Full Pill Geometry from design.md */}
-        <nav className="flex items-center gap-1.5 bg-surface-container-low p-1.5 rounded-full border border-outline-variant/60 shadow-inner">
+        {/* Navigation Tabs - Compact Segmented Focus Switcher */}
+        <nav
+          aria-label="Primary sections"
+          className="flex items-center gap-1 bg-surface-container-low p-1 rounded-xl border border-white/10"
+        >
           {([
             { id: "jobs", label: "Job Feed" },
             { id: "telemetry", label: "Live Telemetry" },
@@ -46,11 +49,12 @@ export const Navbar: React.FC<NavbarProps> = ({
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2 rounded-full font-label-md transition-all duration-200 cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
                   isActive
-                    ? "bg-primary-container text-neutral-dark font-semibold shadow-md shadow-primary-container/20"
-                    : "text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high"
+                    ? "bg-primary-container/20 text-primary border border-primary/40 shadow-sm"
+                    : "text-on-surface-variant border border-transparent hover:text-on-surface hover:bg-white/5"
                 }`}
               >
                 {tab.label}
@@ -59,50 +63,52 @@ export const Navbar: React.FC<NavbarProps> = ({
           })}
         </nav>
 
-        {/* Right Status Actions */}
-        <div className="flex items-center gap-2.5">
-          {/* Trigger Hunt Action Button - Primary Pill Action */}
+        {/* Right Status & Actions - Fits Cleanly on One Row */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
-            onClick={onTriggerHunt}
-            disabled={isHunting}
-            className="btn-primary"
-            title="Trigger Instant Autonomous Scrape & Apply Cycle"
-          >
-            <Sparkles className={`w-3.5 h-3.5 ${isHunting ? "animate-spin" : ""}`} />
-            <span>{isHunting ? "Hunting..." : "Trigger Automation"}</span>
-          </button>
-
-          {/* Connect Platforms Modal Button - Secondary Pill Action */}
-          <button
+            type="button"
             onClick={onOpenPlatformModal}
-            className="btn-secondary"
+            className="btn-secondary py-1.5 px-3 text-xs whitespace-nowrap"
             title="Manage Portal Credentials & Cookies"
           >
             <Globe2 className="w-3.5 h-3.5 text-primary" />
             <span>Portals ({connectedCount}/10)</span>
           </button>
 
-          {/* Cloud Daemon Badge */}
           <button
+            type="button"
             onClick={onOpenDaemonSettings}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-full font-label-sm border transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border whitespace-nowrap transition-all cursor-pointer ${
               daemonStatus?.is_running
-                ? "bg-surface-container border-primary-container/60 text-primary shadow-sm shadow-primary-container/10"
-                : "bg-surface-container-low border-outline-variant text-outline hover:border-outline"
+                ? "bg-secondary/10 border-secondary/35 text-secondary"
+                : "bg-white/4 border-white/10 text-outline hover:text-on-surface"
             }`}
             title="Configure 24/7 Cloud Background Hunter"
           >
             <CloudLightning
-              className={`w-3.5 h-3.5 ${daemonStatus?.is_running ? "text-primary animate-pulse" : "text-outline"}`}
+              className={`w-3.5 h-3.5 ${daemonStatus?.is_running ? "text-secondary animate-pulse" : "text-outline"}`}
             />
-            <span>24/7: {daemonStatus?.is_running ? "ON" : "OFF"}</span>
+            <span>24/7 {daemonStatus?.is_running ? "ON" : "OFF"}</span>
           </button>
 
-          {/* Active LLM Provider Pill */}
-          <div className="flex items-center gap-1.5 px-3.5 py-2 rounded-full font-label-sm bg-surface-container-low border border-outline-variant text-on-surface-variant">
+          <div
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-mono bg-white/4 border border-white/10 text-on-surface-variant whitespace-nowrap"
+            title="Active AI Provider"
+          >
             <Cpu className="w-3.5 h-3.5 text-primary" />
             <span>{llmConfig?.provider?.toUpperCase() || "AUTO"}</span>
           </div>
+
+          <button
+            type="button"
+            onClick={onTriggerHunt}
+            disabled={isHunting}
+            className="btn-primary py-1.5 px-3.5 text-xs whitespace-nowrap"
+            title="Trigger Instant Autonomous Scrape & Apply Cycle"
+          >
+            <Sparkles className={`w-3.5 h-3.5 ${isHunting ? "animate-spin" : ""}`} />
+            <span>{isHunting ? "Hunting..." : "Run Hunt"}</span>
+          </button>
         </div>
       </div>
     </header>

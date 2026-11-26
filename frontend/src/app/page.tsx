@@ -248,8 +248,8 @@ export default function Home() {
         isHunting={hunting}
       />
 
-      {/* Main Container - Desktop 1200px+ 1360px max centered width with 3rem margins */}
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-5 sm:px-8 lg:px-12 py-8">
+      {/* Main Container */}
+      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-6">
         {loading ? (
           <div className="flex flex-col items-center justify-center h-72 text-on-surface-variant space-y-4">
             <div className="w-10 h-10 border-2 border-primary-container border-t-transparent rounded-full animate-spin" />
