@@ -10,17 +10,32 @@
     <div class="container">
       <header class="header">
         <div class="brand">
-          <img class="logo" src="/logo.png" alt="HuntFlow" />
+          <div class="logo-frame">
+            <img
+              class="brand-logo"
+              src="logo.png"
+              alt="HuntFlow Logo"
+            />
+          </div>
           <div>
-            <h1>HuntFlow Companion</h1>
-            <p>OAuth &amp; 2FA Safe Session Bridge</p>
+            <div class="brand-title-row">
+              <h1 class="brand-wordmark">HUNT<span>FLOW</span></h1>
+              <span class="badge">v1.1</span>
+            </div>
+            <p class="subtitle">OAuth &amp; 2FA Safe Session Bridge</p>
           </div>
         </div>
-        <span class="badge">v1.1</span>
+        <span id="apiPill" class="api-pill offline">
+          <span class="dot"></span>
+          <span id="apiPillText">Checking</span>
+        </span>
       </header>
 
       <div class="card api-card">
-        <label for="apiUrl">HuntFlow API URL</label>
+        <div class="card-label-row">
+          <label for="apiUrl">HuntFlow API URL</label>
+          <span class="hint-inline">Docker or Cloud URL</span>
+        </div>
         <div class="input-row">
           <input id="apiUrl" type="url" placeholder="http://localhost:8000" />
           <button id="saveUrlBtn" class="btn-secondary">Save</button>
@@ -30,18 +45,29 @@
         </p>
       </div>
 
-      <div class="section-header">
-        <span>Detected Chrome Sessions</span>
-        <div class="header-actions">
-          <button
-            id="syncTabBtn"
-            class="btn-secondary"
-            title="Sync cookies + localStorage from current active tab"
-          >
-            Sync Active Tab
-          </button>
-          <button id="syncAllBtn" class="btn-primary">Sync All Active</button>
+      <div class="card active-tab-card">
+        <div class="active-tab-meta">
+          <span class="micro-label">Current Browser Tab</span>
+          <span id="activeTabLabel" class="active-tab-label">
+            Inspecting active tab...
+          </span>
         </div>
+        <button
+          id="syncTabBtn"
+          class="btn-secondary btn-compact"
+          title="Sync cookies + localStorage from current active tab"
+        >
+          Sync Active Tab
+        </button>
+      </div>
+
+      <div class="section-header">
+        <div class="stats-group">
+          <span class="section-title">Portals</span>
+          <span id="chromeCount" class="stat-pill">0 in Chrome</span>
+          <span id="serverCount" class="stat-pill stat-pill-green">0 synced</span>
+        </div>
+        <button id="syncAllBtn" class="btn-primary">Sync All Active</button>
       </div>
 
       <div id="portalList" class="portal-list"></div>

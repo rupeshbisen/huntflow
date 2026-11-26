@@ -2,6 +2,7 @@ const DEFAULT_PORTALS = [
   {
     key: "linkedin",
     name: "LinkedIn",
+    code: "in",
     domains: ["linkedin.com"],
     authCookies: ["li_at"],
     loginUrl: "https://www.linkedin.com/login"
@@ -9,6 +10,7 @@ const DEFAULT_PORTALS = [
   {
     key: "naukri",
     name: "Naukri",
+    code: "NK",
     domains: ["naukri.com", "my.naukri.com"],
     authCookies: ["nauk_at", "nauk_rt", "nauk_acc", "NK_AT", "MYNAUKRI", "nauk_sid", "PHPSESSID"],
     loginUrl: "https://www.naukri.com/nlogin/login"
@@ -16,6 +18,7 @@ const DEFAULT_PORTALS = [
   {
     key: "indeed",
     name: "Indeed",
+    code: "id",
     domains: ["indeed.com", "indeed.co.in"],
     authCookies: ["SURF", "SHARED_SESSION", "SH_SESS", "PPID", "CTK"],
     loginUrl: "https://secure.indeed.com/auth"
@@ -23,6 +26,7 @@ const DEFAULT_PORTALS = [
   {
     key: "glassdoor",
     name: "Glassdoor",
+    code: "gd",
     domains: ["glassdoor.com", "glassdoor.co.in"],
     authCookies: ["gdId", "GSESSIONID", "cass"],
     loginUrl: "https://www.glassdoor.com/profile/login_input.htm"
@@ -30,6 +34,7 @@ const DEFAULT_PORTALS = [
   {
     key: "upwork",
     name: "Upwork",
+    code: "Up",
     domains: ["upwork.com"],
     authCookies: ["oauth2_global_js_token", "master_access_token", "user_uid"],
     loginUrl: "https://www.upwork.com/ab/account-security/login"
@@ -37,6 +42,7 @@ const DEFAULT_PORTALS = [
   {
     key: "jobright",
     name: "Jobright",
+    code: "JR",
     domains: ["jobright.ai"],
     authCookies: ["session", "token", "access_token"],
     loginUrl: "https://jobright.ai/"
@@ -44,6 +50,7 @@ const DEFAULT_PORTALS = [
   {
     key: "monster",
     name: "Monster",
+    code: "Mo",
     domains: ["monster.com", "foundit.in"],
     authCookies: ["session", "token"],
     loginUrl: "https://www.monster.com/"
@@ -51,6 +58,7 @@ const DEFAULT_PORTALS = [
   {
     key: "workindia",
     name: "WorkIndia",
+    code: "WI",
     domains: ["workindia.in"],
     authCookies: ["session", "token"],
     loginUrl: "https://www.workindia.in/"
@@ -66,6 +74,11 @@ const syncTabBtn = document.getElementById("syncTabBtn");
 const portalListEl = document.getElementById("portalList");
 const toastEl = document.getElementById("statusToast");
 const serverStatusEl = document.getElementById("serverStatus");
+const apiPillEl = document.getElementById("apiPill");
+const apiPillTextEl = document.getElementById("apiPillText");
+const activeTabLabelEl = document.getElementById("activeTabLabel");
+const chromeCountEl = document.getElementById("chromeCount");
+const serverCountEl = document.getElementById("serverCount");
 
 function showToast(msg, isError = false) {
   toastEl.textContent = msg;
@@ -101,8 +114,10 @@ async function fetchServerPlatforms() {
     const res = await fetch(`${getApiBase()}/api/v1/profile/platforms`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const list = await res.json();
-    serverStatusEl.textContent = "Connected to HuntFlow API ✓";
+    serverStatusEl.textContent = "Connected to HuntFlow backend";
     serverStatusEl.style.color = "#4ade80";
+    apiPillEl.className = "api-pill online";
+    apiPillTextEl.textContent = "Connected";
     const map = {};
     for (const p of list) {
       map[p.platform_key] = p;
@@ -110,8 +125,29 @@ async function fetchServerPlatforms() {
     return map;
   } catch (err) {
     serverStatusEl.textContent = `Cannot reach ${getApiBase()} (${err.message})`;
-    serverStatusEl.style.color = "#f87171";
+    serverStatusEl.style.color = "#ffb4ab";
+    apiPillEl.className = "api-pill offline";
+    apiPillTextEl.textContent = "Offline";
     return {};
+  }
+}
+
+async function updateActiveTabBanner() {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const url = (tabs && tabs[0] && tabs[0].url) || "";
+    const matched = DEFAULT_PORTALS.find((p) => p.domains.some((d) => url.includes(d)));
+    if (matched) {
+      activeTabLabelEl.textContent = `Detected ${matched.name} — ready to sync cookies + localStorage`;
+      activeTabLabelEl.className = "active-tab-label matched";
+      syncTabBtn.disabled = false;
+    } else {
+      activeTabLabelEl.textContent = "Open LinkedIn, Naukri, Indeed, etc. to capture tab storage";
+      activeTabLabelEl.className = "active-tab-label";
+      syncTabBtn.disabled = false;
+    }
+  } catch {
+    activeTabLabelEl.textContent = "Open a supported portal tab to sync";
   }
 }
 
@@ -204,7 +240,7 @@ async function syncPortal(portal, buttonEl) {
     }
 
     if (buttonEl) {
-      buttonEl.textContent = "Synced ✓";
+      buttonEl.textContent = "Synced";
       buttonEl.disabled = false;
     }
     showToast(`${portal.name} synced (${cookies.length} cookies${origins.length ? " + localStorage" : ""}).`);
@@ -221,23 +257,44 @@ async function syncPortal(portal, buttonEl) {
 }
 
 async function renderPortals() {
-  const serverMap = await fetchServerPlatforms();
+  const [serverMap] = await Promise.all([
+    fetchServerPlatforms(),
+    updateActiveTabBanner()
+  ]);
+
   portalListEl.innerHTML = "";
-  let anySyncable = false;
+  let activeChromeCount = 0;
+  let syncedServerCount = 0;
 
   for (const portal of DEFAULT_PORTALS) {
     const { status, cookies } = await getPortalCookies(portal);
-    if (status !== "none") anySyncable = true;
+    if (status !== "none") activeChromeCount += 1;
+
     const serverInfo = serverMap[portal.key];
     const isServerConnected = Boolean(serverInfo && serverInfo.is_connected);
+    if (isServerConnected) syncedServerCount += 1;
 
     const item = document.createElement("div");
     item.className = "portal-item";
+
+    const left = document.createElement("div");
+    left.className = "portal-left";
+
+    const monogram = document.createElement("div");
+    monogram.className =
+      status === "authenticated" || isServerConnected
+        ? "portal-monogram active"
+        : status === "cookies_present"
+          ? "portal-monogram partial"
+          : "portal-monogram";
+    monogram.textContent = portal.code;
 
     const info = document.createElement("div");
     info.className = "portal-info";
 
     const nameRow = document.createElement("div");
+    nameRow.className = "portal-name-row";
+
     const name = document.createElement("span");
     name.className = "portal-name";
     name.textContent = portal.name;
@@ -253,17 +310,19 @@ async function renderPortals() {
     const statusEl = document.createElement("span");
     if (status === "authenticated") {
       statusEl.className = "portal-status logged-in";
-      statusEl.textContent = `Logged in (${cookies.length} cookies)`;
+      statusEl.textContent = `Logged in · ${cookies.length} cookies`;
     } else if (status === "cookies_present") {
       statusEl.className = "portal-status partial";
-      statusEl.textContent = `${cookies.length} session cookies found — ready to sync`;
+      statusEl.textContent = `${cookies.length} session cookies ready`;
     } else {
       statusEl.className = "portal-status";
-      statusEl.textContent = "No cookies in Chrome — click Login";
+      statusEl.textContent = "Not logged in Chrome";
     }
 
     info.appendChild(nameRow);
     info.appendChild(statusEl);
+    left.appendChild(monogram);
+    left.appendChild(info);
 
     const actions = document.createElement("div");
     actions.className = "portal-actions";
@@ -276,18 +335,20 @@ async function renderPortals() {
       actions.appendChild(syncBtn);
     } else {
       const loginBtn = document.createElement("button");
-      loginBtn.className = "btn-secondary";
+      loginBtn.className = "btn-secondary btn-compact";
       loginBtn.textContent = "Login";
       loginBtn.addEventListener("click", () => chrome.tabs.create({ url: portal.loginUrl }));
       actions.appendChild(loginBtn);
     }
 
-    item.appendChild(info);
+    item.appendChild(left);
     item.appendChild(actions);
     portalListEl.appendChild(item);
   }
 
-  syncAllBtn.disabled = !anySyncable;
+  chromeCountEl.textContent = `${activeChromeCount} in Chrome`;
+  serverCountEl.textContent = `${syncedServerCount}/${DEFAULT_PORTALS.length} synced`;
+  syncAllBtn.disabled = activeChromeCount === 0;
 }
 
 saveUrlBtn.addEventListener("click", async () => {
@@ -324,7 +385,7 @@ syncAllBtn.addEventListener("click", async () => {
 
   syncAllBtn.textContent = "Sync All Active";
   syncAllBtn.disabled = false;
-  showToast(`Synced ${synced} portal session(s) to HuntFlow!`);
+  showToast(`Synced ${synced} portal session(s) to HuntFlow.`);
 });
 
 (async function init() {
