@@ -115,7 +115,7 @@ async function fetchServerPlatforms() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const list = await res.json();
     serverStatusEl.textContent = "Connected to HuntFlow backend";
-    serverStatusEl.style.color = "#4ade80";
+    serverStatusEl.style.color = "#34d399";
     apiPillEl.className = "api-pill online";
     apiPillTextEl.textContent = "Connected";
     const map = {};
@@ -125,7 +125,7 @@ async function fetchServerPlatforms() {
     return map;
   } catch (err) {
     serverStatusEl.textContent = `Cannot reach ${getApiBase()} (${err.message})`;
-    serverStatusEl.style.color = "#ffb4ab";
+    serverStatusEl.style.color = "#f87171";
     apiPillEl.className = "api-pill offline";
     apiPillTextEl.textContent = "Offline";
     return {};
