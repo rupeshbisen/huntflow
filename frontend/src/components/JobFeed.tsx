@@ -221,7 +221,7 @@ export const JobFeed: React.FC<JobFeedProps> = ({
               onChange={(e) => setSearchKeyword(e.target.value)}
               placeholder="Role, stack, or keyword (e.g. Python, Full Stack, DevOps)..."
               aria-label="Job ingest keyword"
-              className="w-full input-luxury pl-10 pr-10 py-2.5 text-sm"
+              className="w-full input-luxury pl-11 pr-12 py-2.5 text-sm"
             />
             <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-outline bg-white/5 border border-white/10 rounded absolute right-3 top-1/2 -translate-y-1/2">
               /

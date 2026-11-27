@@ -274,14 +274,15 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
                   Full Name
                 </label>
                 <div className="relative">
-                  <UserIcon className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <UserIcon className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     required
+                    autoComplete="name"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Alex Taylor"
-                    className="w-full input-luxury pl-10"
+                    className="w-full input-luxury pl-11"
                   />
                 </div>
               </div>
@@ -294,14 +295,15 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
                     Work Email
                   </label>
                   <div className="relative">
-                    <Mail className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <Mail className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="email"
                       required
+                      autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@domain.com"
-                      className="w-full input-luxury pl-10"
+                      className="w-full input-luxury pl-11"
                     />
                   </div>
                 </div>
@@ -311,15 +313,16 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
                     Password
                   </label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <Lock className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="password"
                       required
                       minLength={6}
+                      autoComplete={mode === "register" ? "new-password" : "current-password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Minimum 6 characters"
-                      className="w-full input-luxury pl-10"
+                      className="w-full input-luxury pl-11"
                     />
                   </div>
                 </div>
@@ -339,6 +342,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
                   <input
                     type="text"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     pattern="[0-9]{6}"
                     maxLength={6}
                     required

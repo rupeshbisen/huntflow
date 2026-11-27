@@ -18,7 +18,9 @@ interface AdminPanelProps {
   onEntitlementsChanged?: () => Promise<void>;
 }
 
-export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged }) => {
+export const AdminPanel: React.FC<AdminPanelProps> = ({
+  onEntitlementsChanged,
+}) => {
   const [data, setData] = useState<AdminOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +33,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
   const [newFlagKey, setNewFlagKey] = useState("");
   const [newFlagDesc, setNewFlagDesc] = useState("");
   const [newFlagTier, setNewFlagTier] = useState(1);
-  const [overrideFlagByUser, setOverrideFlagByUser] = useState<Record<string, string>>({});
+  const [overrideFlagByUser, setOverrideFlagByUser] = useState<
+    Record<string, string>
+  >({});
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -40,7 +44,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
       const overview = await API.getAdminOverview();
       setData(overview);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load admin overview.");
+      setError(
+        err instanceof Error ? err.message : "Failed to load admin overview.",
+      );
     } finally {
       setLoading(false);
     }
@@ -54,7 +60,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
         if (!ignore) setData(overview);
       } catch (err) {
         if (!ignore) {
-          setError(err instanceof Error ? err.message : "Failed to load admin overview.");
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load admin overview.",
+          );
         }
       } finally {
         if (!ignore) setLoading(false);
@@ -66,7 +76,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
     };
   }, []);
 
-  const handleTogglePortalEnabled = async (portalId: string, nextVal: boolean) => {
+  const handleTogglePortalEnabled = async (
+    portalId: string,
+    nextVal: boolean,
+  ) => {
     await API.updatePortal(portalId, { is_enabled: nextVal });
     await loadData();
     if (onEntitlementsChanged) await onEntitlementsChanged();
@@ -80,7 +93,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
 
   const handleTogglePortalCap = async (
     portalId: string,
-    field: "supports_scraping" | "supports_auto_apply" | "supports_profile_sync",
+    field:
+      | "supports_scraping"
+      | "supports_auto_apply"
+      | "supports_profile_sync",
     nextVal: boolean,
   ) => {
     await API.updatePortal(portalId, { [field]: nextVal });
@@ -95,8 +111,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
       platform_key: newPortalKey.trim().toLowerCase(),
       name: newPortalName.trim(),
       auth_type: "session_cookie",
-      domains: newPortalDomains.split(",").map((s) => s.trim()).filter(Boolean),
-      auth_cookie_names: newPortalCookies.split(",").map((s) => s.trim()).filter(Boolean),
+      domains: newPortalDomains
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      auth_cookie_names: newPortalCookies
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
       login_url: newPortalLoginUrl.trim() || null,
       min_tier_level: newPortalTier,
       supports_scraping: false,
@@ -113,7 +135,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
     if (onEntitlementsChanged) await onEntitlementsChanged();
   };
 
-  const handleToggleFlag = async (flagKey: string, enabled: boolean, minTier: number) => {
+  const handleToggleFlag = async (
+    flagKey: string,
+    enabled: boolean,
+    minTier: number,
+  ) => {
     await API.upsertFeatureFlag({
       flag_key: flagKey,
       default_enabled: enabled,
@@ -145,7 +171,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
   };
 
   const handleGrantOverride = async (userId: string, isEnabled: boolean) => {
-    const flagKey = overrideFlagByUser[userId] || data?.feature_flags[0]?.flag_key;
+    const flagKey =
+      overrideFlagByUser[userId] || data?.feature_flags[0]?.flag_key;
     if (!flagKey) return;
     await API.setUserOverride(userId, {
       flag_key: flagKey,
@@ -191,12 +218,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
               SaaS Admin — Dynamic Portals, Plans &amp; Feature Flags
             </h2>
             <p className="font-body-sm text-on-surface-variant">
-              Control which plan tiers, feature flags, and dynamic portals each user can access in real time.
+              Control which plan tiers, feature flags, and dynamic portals each
+              user can access in real time.
             </p>
           </div>
         </div>
 
-        <button type="button" onClick={() => void loadData()} className="btn-secondary text-xs">
+        <button
+          type="button"
+          onClick={() => void loadData()}
+          className="btn-secondary text-xs"
+        >
           <RefreshCw className="w-3.5 h-3.5" />
           <span>Refresh Matrix</span>
         </button>
@@ -206,7 +238,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
       <div className="card-luxury p-6 space-y-4">
         <h3 className="font-headline-sm text-on-surface flex items-center gap-2">
           <Users className="w-4 h-4 text-primary" />
-          <span>SaaS Users, Plan Tiers &amp; Per-User Overrides ({data.users.length})</span>
+          <span>
+            SaaS Users, Plan Tiers &amp; Per-User Overrides ({data.users.length}
+            )
+          </span>
         </h3>
 
         <div className="overflow-x-auto">
@@ -220,11 +255,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                 <th className="py-2.5 px-3">Grant / Revoke Flag</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.06]">
+            <tbody className="divide-y divide-white/6">
               {data.users.map((u) => (
                 <tr key={u.id}>
                   <td className="py-3 px-3">
-                    <div className="font-semibold text-on-surface">{u.full_name || u.email}</div>
+                    <div className="font-semibold text-on-surface">
+                      {u.full_name || u.email}
+                    </div>
                     <div className="text-xs text-outline">{u.email}</div>
                   </td>
                   <td className="py-3 px-3">
@@ -233,7 +270,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                   <td className="py-3 px-3">
                     <select
                       value={u.plan_id}
-                      onChange={(e) => void handleUserPlanChange(u.id, e.target.value)}
+                      onChange={(e) =>
+                        void handleUserPlanChange(u.id, e.target.value)
+                      }
                       className="input-luxury py-1 px-2.5 text-xs"
                     >
                       {data.plans.map((pl) => (
@@ -246,13 +285,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                   <td className="py-3 px-3">
                     <div className="flex flex-wrap gap-1.5">
                       {u.overrides.length === 0 && (
-                        <span className="text-xs text-outline">Inherits plan</span>
+                        <span className="text-xs text-outline">
+                          Inherits plan
+                        </span>
                       )}
                       {u.overrides.map((ovr) => (
                         <button
                           key={ovr.flag_key}
                           type="button"
-                          onClick={() => void handleRemoveOverride(u.id, ovr.flag_key)}
+                          onClick={() =>
+                            void handleRemoveOverride(u.id, ovr.flag_key)
+                          }
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] border cursor-pointer ${
                             ovr.is_enabled
                               ? "bg-secondary/15 text-secondary border-secondary/35"
@@ -260,7 +303,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                           }`}
                           title="Click to remove override"
                         >
-                          {ovr.is_enabled ? <Check className="w-3 h-3" /> : <X className="w-3 h-3" />}
+                          {ovr.is_enabled ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <X className="w-3 h-3" />
+                          )}
                           <span>{ovr.flag_key}</span>
                         </button>
                       ))}
@@ -269,9 +316,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                   <td className="py-3 px-3">
                     <div className="flex items-center gap-1.5">
                       <select
-                        value={overrideFlagByUser[u.id] || data.feature_flags[0]?.flag_key || ""}
+                        value={
+                          overrideFlagByUser[u.id] ||
+                          data.feature_flags[0]?.flag_key ||
+                          ""
+                        }
                         onChange={(e) =>
-                          setOverrideFlagByUser((prev) => ({ ...prev, [u.id]: e.target.value }))
+                          setOverrideFlagByUser((prev) => ({
+                            ...prev,
+                            [u.id]: e.target.value,
+                          }))
                         }
                         className="input-luxury py-1 px-2 text-xs max-w-44"
                       >
@@ -312,7 +366,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
             <span>Dynamic Portal Catalog ({data.portals.length})</span>
           </h3>
           <span className="text-xs text-outline">
-            Add or gate portals in DB — web feed &amp; Chrome extension sync dynamically
+            Add or gate portals in DB — web feed &amp; Chrome extension sync
+            dynamically
           </span>
         </div>
 
@@ -329,17 +384,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                 <th className="py-2.5 px-3">Global Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/[0.06]">
+            <tbody className="divide-y divide-white/6">
               {data.portals.map((pt) => (
                 <tr key={pt.id}>
                   <td className="py-2.5 px-3">
-                    <div className="font-semibold text-on-surface">{pt.name}</div>
-                    <div className="text-[11px] text-outline font-mono">{pt.platform_key}</div>
+                    <div className="font-semibold text-on-surface">
+                      {pt.name}
+                    </div>
+                    <div className="text-[11px] text-outline font-mono">
+                      {pt.platform_key}
+                    </div>
                   </td>
                   <td className="py-2.5 px-3">
                     <select
                       value={pt.min_tier_level}
-                      onChange={(e) => void handlePortalTierChange(pt.id, Number(e.target.value))}
+                      onChange={(e) =>
+                        void handlePortalTierChange(
+                          pt.id,
+                          Number(e.target.value),
+                        )
+                      }
                       className="input-luxury py-1 px-2 text-xs"
                     >
                       <option value={1}>Tier 1 (Free)</option>
@@ -354,7 +418,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                     <input
                       type="checkbox"
                       checked={pt.supports_scraping}
-                      onChange={(e) => void handleTogglePortalCap(pt.id, "supports_scraping", e.target.checked)}
+                      onChange={(e) =>
+                        void handleTogglePortalCap(
+                          pt.id,
+                          "supports_scraping",
+                          e.target.checked,
+                        )
+                      }
                       className="checkbox-luxury"
                     />
                   </td>
@@ -362,7 +432,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                     <input
                       type="checkbox"
                       checked={pt.supports_auto_apply}
-                      onChange={(e) => void handleTogglePortalCap(pt.id, "supports_auto_apply", e.target.checked)}
+                      onChange={(e) =>
+                        void handleTogglePortalCap(
+                          pt.id,
+                          "supports_auto_apply",
+                          e.target.checked,
+                        )
+                      }
                       className="checkbox-luxury"
                     />
                   </td>
@@ -370,14 +446,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                     <input
                       type="checkbox"
                       checked={pt.supports_profile_sync}
-                      onChange={(e) => void handleTogglePortalCap(pt.id, "supports_profile_sync", e.target.checked)}
+                      onChange={(e) =>
+                        void handleTogglePortalCap(
+                          pt.id,
+                          "supports_profile_sync",
+                          e.target.checked,
+                        )
+                      }
                       className="checkbox-luxury"
                     />
                   </td>
                   <td className="py-2.5 px-3">
                     <button
                       type="button"
-                      onClick={() => void handleTogglePortalEnabled(pt.id, !pt.is_enabled)}
+                      onClick={() =>
+                        void handleTogglePortalEnabled(pt.id, !pt.is_enabled)
+                      }
                       className={`chip-luxury cursor-pointer ${
                         pt.is_enabled
                           ? "bg-secondary/15 border-secondary/35 text-secondary"
@@ -394,7 +478,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
         </div>
 
         {/* Add New Dynamic Portal Form */}
-        <form onSubmit={(e) => void handleAddPortal(e)} className="pt-4 border-t border-white/10 grid grid-cols-1 sm:grid-cols-6 gap-2.5">
+        <form
+          onSubmit={(e) => void handleAddPortal(e)}
+          className="pt-4 border-t border-white/10 grid grid-cols-1 sm:grid-cols-6 gap-2.5"
+        >
           <input
             type="text"
             placeholder="key (e.g. wellfound)"
@@ -442,7 +529,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
               <option value={2}>T2</option>
               <option value={3}>T3</option>
             </select>
-            <button type="submit" className="btn-primary text-xs px-3 whitespace-nowrap">
+            <button
+              type="submit"
+              className="btn-primary text-xs px-3 whitespace-nowrap"
+            >
               <Plus className="w-3.5 h-3.5" />
               <span>Add</span>
             </button>
@@ -468,13 +558,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
                   {fl.flag_key}
                 </div>
                 <div className="text-[11px] text-outline truncate mt-0.5">
-                  {fl.description || "Platform feature flag"} · Tier {fl.min_tier_level}+
+                  {fl.description || "Platform feature flag"} · Tier{" "}
+                  {fl.min_tier_level}+
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={() => void handleToggleFlag(fl.flag_key, !fl.default_enabled, fl.min_tier_level)}
+                onClick={() =>
+                  void handleToggleFlag(
+                    fl.flag_key,
+                    !fl.default_enabled,
+                    fl.min_tier_level,
+                  )
+                }
                 className={`chip-luxury shrink-0 cursor-pointer ${
                   fl.default_enabled
                     ? "bg-secondary/15 border-secondary/35 text-secondary"
@@ -487,7 +584,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onEntitlementsChanged })
           ))}
         </div>
 
-        <form onSubmit={(e) => void handleAddFlag(e)} className="pt-3 border-t border-white/10 flex flex-wrap gap-2.5">
+        <form
+          onSubmit={(e) => void handleAddFlag(e)}
+          className="pt-3 border-t border-white/10 flex flex-wrap gap-2.5"
+        >
           <input
             type="text"
             placeholder="flag_key (e.g. custom_webhook_alerts)"
