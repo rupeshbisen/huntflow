@@ -32,6 +32,8 @@ export interface CandidateProfile {
   experience: CandidateExperience[];
   education: CandidateEducation[];
   target_roles?: string[];
+  preferred_locations?: string[];
+  excluded_companies?: string[];
   min_salary: number;
   target_salary: number;
   salary_currency: string;
@@ -39,6 +41,9 @@ export interface CandidateProfile {
   authorized_to_work: boolean;
   requires_sponsorship: boolean;
   notice_period: string;
+  daemon_enabled?: boolean;
+  auto_apply_review_mode?: boolean;
+  min_match_score?: number;
 }
 
 export interface JobListing {
@@ -143,6 +148,7 @@ export interface DaemonStatus {
     applications_submitted: number;
     last_error?: string;
   };
+  user_daemon_enabled?: boolean;
   last_discovered_jobs?: DiscoveredJobSummary[];
   last_processed_jobs?: ProcessedJobSummary[];
 }
@@ -162,15 +168,128 @@ export interface LLMConfig {
   };
 }
 
+export interface SubscriptionPlanInfo {
+  id: string;
+  plan_key: string;
+  name: string;
+  tier_level: number;
+  max_connected_portals: number;
+  max_daily_applications: number;
+  daemon_interval_hours: number;
+  auto_apply_enabled: boolean;
+  portal_sync_enabled: boolean;
+  monthly_price_cents?: number;
+}
+
+export interface FeatureFlagStatus {
+  enabled: boolean;
+  source: string;
+  min_tier_level: number;
+  description?: string;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  role: 'user' | 'admin';
+  email_verified?: boolean;
+  plan?: SubscriptionPlanInfo;
+  flags?: Record<string, FeatureFlagStatus>;
+  extension_token?: string | null;
+  is_active: boolean;
+}
+
 export interface PlatformConnection {
   id?: string;
+  portal_id?: string;
   platform_key: string;
   name: string;
   is_connected: boolean;
   auth_type: string;
+  domains?: string[];
+  login_url?: string | null;
+  min_tier_level?: number;
+  feature_flag_key?: string | null;
+  is_enabled?: boolean;
+  has_access?: boolean;
+  locked_reason?: string | null;
+  can_scrape?: boolean;
+  can_auto_apply?: boolean;
+  can_sync_profile?: boolean;
+  supports_scraping?: boolean;
+  supports_auto_apply?: boolean;
+  supports_profile_sync?: boolean;
   profile_sync_status: string;
-  last_synced_at?: string;
-  last_error?: string;
+  last_synced_at?: string | null;
+  last_profile_synced_at?: string | null;
+  last_error?: string | null;
+}
+
+export interface PortalSyncLogItem {
+  id: string;
+  platform_key: string;
+  portal_name: string;
+  status: string;
+  fields_synced: string[];
+  fields_skipped: string[];
+  message?: string | null;
+  created_at?: string | null;
+}
+
+export interface AdminPortalItem {
+  id: string;
+  platform_key: string;
+  name: string;
+  auth_type: string;
+  domains: string[];
+  auth_cookie_names: string[];
+  login_url?: string | null;
+  min_tier_level: number;
+  feature_flag_key?: string | null;
+  supports_scraping: boolean;
+  supports_auto_apply: boolean;
+  supports_profile_sync: boolean;
+  is_enabled: boolean;
+  sort_order: number;
+}
+
+export interface AdminFeatureFlagItem {
+  id: string;
+  flag_key: string;
+  description?: string | null;
+  default_enabled: boolean;
+  min_tier_level: number;
+  rollout_percentage: number;
+}
+
+export interface AdminPlanAccessItem {
+  id: string;
+  plan_id: string;
+  portal_id: string;
+  can_scrape: boolean;
+  can_auto_apply: boolean;
+  can_sync_profile: boolean;
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  role: string;
+  plan_id: string;
+  plan_key: string;
+  is_active: boolean;
+  full_name?: string | null;
+  headline?: string | null;
+  overrides: Array<{ flag_key: string; is_enabled: boolean; reason?: string | null }>;
+  created_at?: string | null;
+}
+
+export interface AdminOverviewData {
+  plans: SubscriptionPlanInfo[];
+  portals: AdminPortalItem[];
+  feature_flags: AdminFeatureFlagItem[];
+  plan_portal_access: AdminPlanAccessItem[];
+  users: AdminUserItem[];
 }
 
 export interface AnalyticsOverview {

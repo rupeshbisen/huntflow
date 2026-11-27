@@ -2,41 +2,51 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.sql import func
+
+from backend.app.core.auth import get_current_user
 from backend.app.core.database import get_db
-from backend.app.models.job import JobListing
+from backend.app.core.entitlements import resolve_user_entitlements
 from backend.app.models.application import ApplicationRecord
-from backend.app.models.platform import PlatformConnection
+from backend.app.models.saas import User, UserJobMatch
 
 router = APIRouter()
 
+
 @router.get("/overview")
-async def get_analytics_overview(db: AsyncSession = Depends(get_db)):
-    # 1. Total Ingested Jobs
-    job_count_res = await db.execute(select(func.count(JobListing.id)))
-    total_jobs = job_count_res.scalar() or 0
-
-    # 2. Total Applications Submitted
-    app_count_res = await db.execute(select(func.count(ApplicationRecord.id)))
-    total_applications = app_count_res.scalar() or 0
-
-    # 3. Interviews / In-Review Bids
-    interviews_res = await db.execute(
-        select(func.count(ApplicationRecord.id)).filter(
-            ApplicationRecord.status.in_(["INTERVIEW", "SCREENING", "OFFER"])
+async def get_analytics_overview(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    total_jobs = (
+        await db.execute(
+            select(func.count(UserJobMatch.id)).filter(UserJobMatch.user_id == current_user.id)
         )
-    )
-    interviews_count = interviews_res.scalar() or 0
+    ).scalar() or 0
 
-    # 4. Average Semantic Fit Score
-    avg_score_res = await db.execute(select(func.avg(JobListing.match_score)))
-    avg_score_raw = avg_score_res.scalar()
+    total_applications = (
+        await db.execute(
+            select(func.count(ApplicationRecord.id)).filter(ApplicationRecord.user_id == current_user.id)
+        )
+    ).scalar() or 0
+
+    interviews_count = (
+        await db.execute(
+            select(func.count(ApplicationRecord.id)).filter(
+                ApplicationRecord.user_id == current_user.id,
+                ApplicationRecord.status.in_(["INTERVIEW", "SCREENING", "OFFER"]),
+            )
+        )
+    ).scalar() or 0
+
+    avg_score_raw = (
+        await db.execute(
+            select(func.avg(UserJobMatch.match_score)).filter(UserJobMatch.user_id == current_user.id)
+        )
+    ).scalar()
     avg_match_score = f"{round(float(avg_score_raw), 1)}%" if avg_score_raw else "0%"
 
-    # 5. Active Platforms Count
-    active_plat_res = await db.execute(
-        select(func.count(PlatformConnection.id)).filter(PlatformConnection.is_connected == True)
-    )
-    active_platforms = active_plat_res.scalar() or 0
+    entitlements = await resolve_user_entitlements(db, current_user)
+    active_platforms = sum(1 for p in entitlements["portals"] if p.get("is_connected"))
 
     interview_rate = (
         f"{round((interviews_count / total_applications) * 100, 1)}%"
@@ -44,14 +54,13 @@ async def get_analytics_overview(db: AsyncSession = Depends(get_db)):
         else "0%"
     )
 
-    # 6. Dynamic Pipeline Stages
     stages = [
-        {"stage": "Discovered", "status": "DISCOVERED", "color": "#0284c7"},
-        {"stage": "Tailored & Pre-filled", "status": "TAILORED", "color": "#8b5cf6"},
-        {"stage": "Submitted", "status": "APPLIED", "color": "#10b981"},
+        {"stage": "Discovered", "status": "DISCOVERED", "color": "#38bdf8"},
+        {"stage": "Tailored & Pre-filled", "status": "TAILORED", "color": "#f2b48d"},
+        {"stage": "Submitted", "status": "APPLIED", "color": "#34d399"},
         {"stage": "Screening Round", "status": "SCREENING", "color": "#f59e0b"},
-        {"stage": "Technical Interview", "status": "INTERVIEW", "color": "#ec4899"},
-        {"stage": "Offer", "status": "OFFER", "color": "#14b8a6"}
+        {"stage": "Technical Interview", "status": "INTERVIEW", "color": "#a78bfa"},
+        {"stage": "Offer", "status": "OFFER", "color": "#14b8a6"},
     ]
 
     pipeline_stages = []
@@ -59,38 +68,44 @@ async def get_analytics_overview(db: AsyncSession = Depends(get_db)):
         if s["status"] == "DISCOVERED":
             count = total_jobs
         else:
-            cnt_res = await db.execute(
-                select(func.count(ApplicationRecord.id)).filter(ApplicationRecord.status == s["status"])
-            )
-            count = cnt_res.scalar() or 0
+            count = (
+                await db.execute(
+                    select(func.count(ApplicationRecord.id)).filter(
+                        ApplicationRecord.user_id == current_user.id,
+                        ApplicationRecord.status == s["status"],
+                    )
+                )
+            ).scalar() or 0
         pipeline_stages.append({"stage": s["stage"], "count": count, "color": s["color"]})
 
-    # 7. Real Platform Performance
-    plat_perf_res = await db.execute(
-        select(
-            ApplicationRecord.platform,
-            func.count(ApplicationRecord.id).label("applied_count")
-        ).group_by(ApplicationRecord.platform)
-    )
-    platform_rows = plat_perf_res.all()
+    plat_perf_rows = (
+        await db.execute(
+            select(
+                ApplicationRecord.platform,
+                func.count(ApplicationRecord.id).label("applied_count"),
+            )
+            .filter(ApplicationRecord.user_id == current_user.id)
+            .group_by(ApplicationRecord.platform)
+        )
+    ).all()
 
     platform_performance = []
-    for row in platform_rows:
-        plat_name = row[0]
-        applied = row[1]
-        intr_res = await db.execute(
-            select(func.count(ApplicationRecord.id)).filter(
-                ApplicationRecord.platform == plat_name,
-                ApplicationRecord.status.in_(["INTERVIEW", "SCREENING", "OFFER"])
+    for plat_name, applied in plat_perf_rows:
+        interviews = (
+            await db.execute(
+                select(func.count(ApplicationRecord.id)).filter(
+                    ApplicationRecord.user_id == current_user.id,
+                    ApplicationRecord.platform == plat_name,
+                    ApplicationRecord.status.in_(["INTERVIEW", "SCREENING", "OFFER"]),
+                )
             )
-        )
-        interviews = intr_res.scalar() or 0
+        ).scalar() or 0
         rate = f"{round((interviews / applied) * 100, 1)}%" if applied > 0 else "0%"
         platform_performance.append({
             "platform": plat_name,
             "applied": applied,
             "interviews": interviews,
-            "success_rate": rate
+            "success_rate": rate,
         })
 
     return {
@@ -100,8 +115,8 @@ async def get_analytics_overview(db: AsyncSession = Depends(get_db)):
             "interviews_count": interviews_count,
             "interview_rate": interview_rate,
             "avg_match_score": avg_match_score,
-            "active_platforms": active_platforms
+            "active_platforms": active_platforms,
         },
         "pipeline_stages": pipeline_stages,
-        "platform_performance": platform_performance
+        "platform_performance": platform_performance,
     }

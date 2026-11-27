@@ -55,6 +55,12 @@ services:
       AUTONOMOUS_MIN_MATCH_SCORE: ${AUTONOMOUS_MIN_MATCH_SCORE:-80.0}
       AUTONOMOUS_MAX_APPLY_PER_CYCLE: ${AUTONOMOUS_MAX_APPLY_PER_CYCLE:-5}
       NOTIFICATION_WEBHOOK_URL: ${NOTIFICATION_WEBHOOK_URL:-}
+      SECRET_KEY: ${SECRET_KEY:-huntflow-secret-production-change-me}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-HuntFlow AI <onboarding@resend.dev>}
+      OTP_EXPIRE_MINUTES: ${OTP_EXPIRE_MINUTES:-10}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
     volumes:
       - ./backend:/app/backend
       - ./data:/app/data

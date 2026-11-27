@@ -1,20 +1,24 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Navbar } from '../components/Navbar';
 import { JobFeed } from '../components/JobFeed';
 import { TelemetryStage } from '../components/TelemetryStage';
 import { ProfileView } from '../components/ProfileView';
+import { AuthView } from '../components/AuthView';
+import { AdminPanel } from '../components/AdminPanel';
 import { DaemonSettingsModal } from '../components/DaemonSettingsModal';
 import { InterviewModal } from '../components/InterviewModal';
 import { PlatformModal } from '../components/PlatformModal';
-import { API } from '../services/api';
+import { API, getAuthToken } from '../services/api';
 import {
+  AuthUser,
   CandidateProfile,
   JobListing,
   DaemonStatus,
   LLMConfig,
   PlatformConnection,
+  PortalSyncLogItem,
   AnalyticsOverview,
   InterviewPrepData,
   ApplicationRecordItem,
@@ -23,17 +27,20 @@ import {
 import { BarChart3, Rocket, Building, ArrowUpRight, ExternalLink, CheckCircle2, Sparkles } from 'lucide-react';
 
 export default function Home() {
-  const [activeTab, setActiveTab] = useState<'jobs' | 'profile' | 'telemetry' | 'analytics'>('jobs');
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [activeTab, setActiveTab] = useState<'jobs' | 'profile' | 'telemetry' | 'analytics' | 'admin'>('jobs');
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [jobs, setJobs] = useState<JobListing[]>([]);
   const [applications, setApplications] = useState<ApplicationRecordItem[]>([]);
   const [recentDiscovered, setRecentDiscovered] = useState<DiscoveredJobSummary[]>([]);
   const [platforms, setPlatforms] = useState<PlatformConnection[]>([]);
+  const [syncLogs, setSyncLogs] = useState<PortalSyncLogItem[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
   const [daemonStatus, setDaemonStatus] = useState<DaemonStatus | null>(null);
   const [llmConfig, setLLMConfig] = useState<LLMConfig | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [syncing, setSyncing] = useState<boolean>(false);
+  const [syncingPortals, setSyncingPortals] = useState<boolean>(false);
   const [scraping, setScraping] = useState<boolean>(false);
   const [hunting, setHunting] = useState<boolean>(false);
   const [showDaemonModal, setShowDaemonModal] = useState<boolean>(false);
@@ -41,48 +48,88 @@ export default function Home() {
   const [interviewJob, setInterviewJob] = useState<JobListing | null>(null);
   const [interviewPrepData, setInterviewPrepData] = useState<InterviewPrepData | null>(null);
 
+  const loadWorkspaceData = useCallback(async () => {
+    const [meData, profData, jobsData, appsData, dStatus, lConfig, platData, analyticsData, logsData] = await Promise.all([
+      API.getMe().catch(() => null),
+      API.getProfile().catch(() => null),
+      API.getJobs().catch(() => []),
+      API.getApplications().catch(() => []),
+      API.getDaemonStatus().catch(() => null),
+      API.getLLMConfig().catch(() => null),
+      API.getPlatforms().catch(() => []),
+      API.getAnalytics().catch(() => null),
+      API.getSyncLogs().catch(() => []),
+    ]);
+
+    if (meData?.user) setUser(meData.user);
+    setProfile(profData);
+    setJobs(jobsData || []);
+    setApplications(appsData || []);
+    setDaemonStatus(dStatus);
+    if (dStatus?.last_discovered_jobs?.length) {
+      setRecentDiscovered(dStatus.last_discovered_jobs);
+    }
+    setLLMConfig(lConfig);
+    setPlatforms(platData || []);
+    setAnalytics(analyticsData);
+    setSyncLogs(logsData || []);
+  }, []);
+
   useEffect(() => {
     let ignore = false;
 
-    async function fetchData() {
+    async function boot() {
+      const token = getAuthToken();
+      if (!token) {
+        await Promise.resolve();
+        if (!ignore) setLoading(false);
+        return;
+      }
       try {
-        const [profData, jobsData, appsData, dStatus, lConfig, platData, analyticsData] = await Promise.all([
-          API.getProfile().catch(() => null),
-          API.getJobs().catch(() => []),
-          API.getApplications().catch(() => []),
-          API.getDaemonStatus().catch(() => null),
-          API.getLLMConfig().catch(() => null),
-          API.getPlatforms().catch(() => []),
-          API.getAnalytics().catch(() => null)
-        ]);
-
-        if (!ignore) {
-          setProfile(profData);
-          setJobs(jobsData || []);
-          setApplications(appsData || []);
-          setDaemonStatus(dStatus);
-          if (dStatus?.last_discovered_jobs?.length) {
-            setRecentDiscovered(dStatus.last_discovered_jobs);
-          }
-          setLLMConfig(lConfig);
-          setPlatforms(platData || []);
-          setAnalytics(analyticsData);
-          setLoading(false);
-        }
-      } catch (err) {
-        console.error('Error loading initial data:', err);
-        if (!ignore) {
-          setLoading(false);
-        }
+        const me = await API.getMe();
+        if (ignore) return;
+        setUser(me.user);
+        await loadWorkspaceData();
+      } catch {
+        API.logout();
+        if (!ignore) setUser(null);
+      } finally {
+        if (!ignore) setLoading(false);
       }
     }
 
-    fetchData();
-
+    void boot();
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [loadWorkspaceData]);
+
+  const handleAuthenticated = async (authUser: AuthUser) => {
+    setUser(authUser);
+    setLoading(true);
+    try {
+      await loadWorkspaceData();
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    API.logout();
+    setUser(null);
+    setProfile(null);
+    setJobs([]);
+    setApplications([]);
+    setPlatforms([]);
+    setSyncLogs([]);
+    setAnalytics(null);
+    setActiveTab('jobs');
+  };
+
+  const handleRotateExtensionToken = async () => {
+    const res = await API.rotateExtensionToken();
+    setUser((prev) => (prev ? { ...prev, extension_token: res.extension_token } : prev));
+  };
 
   const handleSyncPlatforms = async () => {
     setSyncing(true);
@@ -92,9 +139,27 @@ export default function Home() {
       setPlatforms(updatedPlatforms);
       alert(res.message);
     } catch {
-      alert('Error syncing platforms.');
+      alert('Error verifying portal sessions.');
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleSyncPortalsToMaster = async () => {
+    setSyncingPortals(true);
+    try {
+      const res = await API.syncPortalsToMaster();
+      const [updatedPlatforms, logsData] = await Promise.all([
+        API.getPlatforms().catch(() => []),
+        API.getSyncLogs().catch(() => []),
+      ]);
+      if (updatedPlatforms.length > 0) setPlatforms(updatedPlatforms);
+      setSyncLogs(logsData);
+      alert(res.message);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Error pushing Master Profile to portals.');
+    } finally {
+      setSyncingPortals(false);
     }
   };
 
@@ -104,7 +169,7 @@ export default function Home() {
       const updated = await API.getPlatforms();
       setPlatforms(updated);
     } catch (err) {
-      console.error('Failed to connect platform:', err);
+      alert(err instanceof Error ? err.message : 'Failed to connect portal.');
     }
   };
 
@@ -124,7 +189,7 @@ export default function Home() {
       if (res.profile) setProfile(res.profile);
       const [refreshedJobs, refreshedAnalytics] = await Promise.all([
         API.getJobs(),
-        API.getAnalytics()
+        API.getAnalytics(),
       ]);
       setJobs(refreshedJobs);
       setAnalytics(refreshedAnalytics);
@@ -133,7 +198,7 @@ export default function Home() {
     }
   };
 
-  const handleTabChange = (tab: 'jobs' | 'profile' | 'telemetry' | 'analytics') => {
+  const handleTabChange = (tab: 'jobs' | 'profile' | 'telemetry' | 'analytics' | 'admin') => {
     setActiveTab(tab);
     if (tab === 'analytics' || tab === 'telemetry') {
       Promise.all([
@@ -199,7 +264,7 @@ export default function Home() {
         API.getJobs(),
         API.getApplications().catch(() => []),
         API.getAnalytics(),
-        API.getDaemonStatus()
+        API.getDaemonStatus(),
       ]);
       setJobs(refreshedJobs);
       setApplications(refreshedApps);
@@ -232,7 +297,11 @@ export default function Home() {
     }
   };
 
-  const connectedPlatformsCount = platforms.filter(p => p.is_connected).length;
+  const connectedPlatformsCount = platforms.filter((p) => p.is_connected).length;
+
+  if (!loading && !user) {
+    return <AuthView onAuthenticated={handleAuthenticated} />;
+  }
 
   return (
     <div className="min-h-screen bg-surface text-on-surface flex flex-col font-sans selection:bg-primary-container selection:text-neutral-dark">
@@ -241,9 +310,12 @@ export default function Home() {
         setActiveTab={handleTabChange}
         daemonStatus={daemonStatus}
         llmConfig={llmConfig}
+        user={user}
+        onLogout={handleLogout}
         onOpenDaemonSettings={() => setShowDaemonModal(true)}
         onOpenPlatformModal={() => setShowPlatformModal(true)}
         connectedCount={connectedPlatformsCount}
+        totalPortalsCount={platforms.length || 12}
         onTriggerHunt={handleTriggerAutomationHunt}
         isHunting={hunting}
       />
@@ -254,7 +326,7 @@ export default function Home() {
           <div className="flex flex-col items-center justify-center h-72 text-on-surface-variant space-y-4">
             <div className="w-10 h-10 border-2 border-primary-container border-t-transparent rounded-full animate-spin" />
             <span className="font-label-sm text-outline tracking-widest">
-              Connecting to HuntFlow Autonomous Core & Vector Storage...
+              Connecting to HuntFlow SaaS Core &amp; Vector Storage...
             </span>
           </div>
         ) : (
@@ -263,6 +335,7 @@ export default function Home() {
             {activeTab === 'jobs' && (
               <JobFeed
                 jobs={jobs}
+                platforms={platforms}
                 onAutoApply={handleAutoApply}
                 onOpenInterviewPrep={handleOpenInterviewPrep}
                 onScrapeJobs={handleScrapeJobs}
@@ -287,11 +360,16 @@ export default function Home() {
             {/* Tab 3: Master Profile Manager */}
             {activeTab === 'profile' && (
               <ProfileView
-                key={profile?.id || 'new-profile'}
+                key={profile?.id || user?.id || 'new-profile'}
                 profile={profile}
                 onSaveProfile={handleSaveProfile}
                 onOpenPlatformModal={() => setShowPlatformModal(true)}
               />
+            )}
+
+            {/* Tab 5: SaaS Admin Control Center */}
+            {activeTab === 'admin' && user?.role === 'admin' && (
+              <AdminPanel onEntitlementsChanged={loadWorkspaceData} />
             )}
 
             {/* Tab 4: Real Application Pipeline CRM */}
@@ -625,11 +703,23 @@ export default function Home() {
       {showPlatformModal && (
         <PlatformModal
           platforms={platforms}
+          extensionToken={user?.extension_token}
+          onRotateExtensionToken={handleRotateExtensionToken}
+          onSyncPortalsToMaster={handleSyncPortalsToMaster}
+          syncingPortals={syncingPortals}
+          syncLogs={syncLogs}
           onClose={() => setShowPlatformModal(false)}
           onConnect={handleConnectPlatform}
           onDisconnect={handleDisconnectPlatform}
           onSync={handleSyncPlatforms}
-          onRefresh={async () => setPlatforms(await API.getPlatforms())}
+          onRefresh={async () => {
+            const [updatedPlatforms, logsData] = await Promise.all([
+              API.getPlatforms().catch(() => []),
+              API.getSyncLogs().catch(() => []),
+            ]);
+            setPlatforms(updatedPlatforms);
+            setSyncLogs(logsData);
+          }}
           syncing={syncing}
         />
       )}

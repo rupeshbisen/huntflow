@@ -1,49 +1,53 @@
-from fastapi import APIRouter, Depends
+import datetime
+from typing import Any, Dict, List
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from typing import Dict, Any
-from backend.app.core.database import get_db
-from backend.app.models.profile import CandidateProfile
-from backend.app.models.platform import PlatformConnection
-from backend.app.models.job import JobListing
+
 from backend.app.agents.embedding_engine import embedding_engine
 from backend.app.agents.ranking_agent import ranking_agent
+from backend.app.automation.portal_sync_engine import sync_master_profile_to_portals
 from backend.app.automation.session_store import session_store
+from backend.app.core.auth import get_current_user
+from backend.app.core.database import get_db
+from backend.app.core.entitlements import resolve_user_entitlements
+from backend.app.core.security import encrypt_secret
 from backend.app.core.utils import extract_skill_names
-import datetime
+from backend.app.models.job import JobListing
+from backend.app.models.profile import CandidateProfile
+from backend.app.models.saas import PortalCatalog, PortalSyncLog, User, UserJobMatch, UserPlatformConnection
 
 router = APIRouter()
-
-STANDARD_PLATFORMS = [
-    {"platform_key": "greenhouse", "name": "Greenhouse", "auth_type": "public_ats", "is_connected": True},
-    {"platform_key": "lever", "name": "Lever", "auth_type": "public_ats", "is_connected": True},
-    {"platform_key": "linkedin", "name": "LinkedIn", "auth_type": "session_cookie", "is_connected": False},
-    {"platform_key": "naukri", "name": "Naukri", "auth_type": "session_cookie", "is_connected": False},
-    {"platform_key": "upwork", "name": "Upwork (Freelance)", "auth_type": "session_cookie", "is_connected": False},
-    {"platform_key": "indeed", "name": "Indeed", "auth_type": "session_cookie", "is_connected": False},
-    {"platform_key": "glassdoor", "name": "Glassdoor", "auth_type": "session_cookie", "is_connected": False},
-    {"platform_key": "monster", "name": "Monster", "auth_type": "session_cookie", "is_connected": False},
-    {"platform_key": "jobright", "name": "Jobright", "auth_type": "session_cookie", "is_connected": False},
-    {"platform_key": "workindia", "name": "WorkIndia", "auth_type": "session_cookie", "is_connected": False},
-]
 
 
 @router.get("")
 @router.get("/", include_in_schema=False)
-async def get_profile(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(CandidateProfile).limit(1))
+async def get_profile(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(CandidateProfile).filter(CandidateProfile.user_id == current_user.id)
+    )
     return result.scalars().first()
 
 
 @router.post("")
 @router.post("/", include_in_schema=False)
-async def update_profile(data: Dict[str, Any], db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(CandidateProfile).limit(1))
+async def update_profile(
+    data: Dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(CandidateProfile).filter(CandidateProfile.user_id == current_user.id)
+    )
     profile = result.scalars().first()
     if not profile:
         profile = CandidateProfile(
+            user_id=current_user.id,
             full_name=data.get("full_name", ""),
-            email=data.get("email", ""),
+            email=data.get("email") or current_user.email,
             phone=data.get("phone", ""),
             location=data.get("location", ""),
             headline=data.get("headline", ""),
@@ -56,6 +60,8 @@ async def update_profile(data: Dict[str, Any], db: AsyncSession = Depends(get_db
             education=data.get("education", []),
             projects=data.get("projects", []),
             target_roles=data.get("target_roles", []),
+            preferred_locations=data.get("preferred_locations", []),
+            excluded_companies=data.get("excluded_companies", []),
             min_salary=data.get("min_salary", 0),
             target_salary=data.get("target_salary", 0),
             salary_currency=data.get("salary_currency", "USD"),
@@ -63,11 +69,14 @@ async def update_profile(data: Dict[str, Any], db: AsyncSession = Depends(get_db
             authorized_to_work=data.get("authorized_to_work", True),
             requires_sponsorship=data.get("requires_sponsorship", False),
             notice_period=data.get("notice_period", "Immediate / 2 Weeks"),
+            daemon_enabled=data.get("daemon_enabled", True),
+            auto_apply_review_mode=data.get("auto_apply_review_mode", False),
+            min_match_score=float(data.get("min_match_score", 75.0)),
         )
         db.add(profile)
     else:
         for k, v in data.items():
-            if hasattr(profile, k) and k not in ["id", "created_at"]:
+            if hasattr(profile, k) and k not in ("id", "user_id", "created_at"):
                 setattr(profile, k, v)
 
     skills_str = " ".join(extract_skill_names(profile.skills))
@@ -77,11 +86,16 @@ async def update_profile(data: Dict[str, Any], db: AsyncSession = Depends(get_db
     await db.commit()
     await db.refresh(profile)
 
-    # Re-score existing un-applied jobs against updated Master Profile
+    # Re-score this user's existing non-applied matches against updated Master Profile
     profile_dict = {k: v for k, v in profile.__dict__.items() if not k.startswith("_")}
-    jobs_res = await db.execute(select(JobListing).filter(JobListing.status != "APPLIED"))
-    existing_jobs = jobs_res.scalars().all()
-    for job in existing_jobs:
+    matches_res = await db.execute(
+        select(UserJobMatch, JobListing)
+        .join(JobListing, UserJobMatch.job_id == JobListing.id)
+        .filter(UserJobMatch.user_id == current_user.id, UserJobMatch.status != "APPLIED")
+        .limit(100)
+    )
+    rows = matches_res.all()
+    for match, job in rows:
         score_data = await ranking_agent.rank_job(
             {
                 "title": job.title,
@@ -92,155 +106,285 @@ async def update_profile(data: Dict[str, Any], db: AsyncSession = Depends(get_db
             },
             profile_dict,
         )
-        job.match_score = score_data["match_score"]
-        job.match_reason = score_data["reasoning"]
-    if existing_jobs:
+        match.match_score = score_data["match_score"]
+        match.match_reason = score_data["reasoning"]
+
+    if rows:
         await db.commit()
 
     return {"success": True, "profile": profile}
 
 
 @router.get("/platforms")
-async def list_platforms(db: AsyncSession = Depends(get_db)):
-    res = await db.execute(select(PlatformConnection).order_by(PlatformConnection.name))
-    platforms = res.scalars().all()
-
-    if not platforms:
-        for p in STANDARD_PLATFORMS:
-            entry = PlatformConnection(
-                platform_key=p["platform_key"],
-                name=p["name"],
-                auth_type=p["auth_type"],
-                is_connected=p["is_connected"],
-                profile_sync_status="24/7 Cloud Ready" if p["auth_type"] == "public_ats" else "disconnected",
-            )
-            db.add(entry)
-        await db.commit()
-        res = await db.execute(select(PlatformConnection).order_by(PlatformConnection.name))
-        platforms = res.scalars().all()
-    else:
-        # Ensure zero-login public ATS portals reflect their true auth_type on upgrades
-        updated = False
-        for plat in platforms:
-            if plat.platform_key in ("greenhouse", "lever") and plat.auth_type != "public_ats":
-                plat.auth_type = "public_ats"
-                plat.is_connected = True
-                plat.profile_sync_status = "24/7 Cloud Ready"
-                updated = True
-        if updated:
-            await db.commit()
-
-    return platforms
+async def list_platforms(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    entitlements = await resolve_user_entitlements(db, current_user)
+    return entitlements["portals"]
 
 
 @router.post("/platforms/connect")
-async def connect_platform(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
-    """
-    Connects a portal using either:
-    - Full Playwright `storage_state` exported by the Chrome Companion Extension (Approach 2), OR
-    - A fallback single `session_cookie` / `api_key`.
-    """
+async def connect_platform(
+    payload: Dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     platform_key_raw = payload.get("platform_key")
     if not platform_key_raw:
         return {"success": False, "message": "platform_key is required"}
     platform_key: str = str(platform_key_raw).lower().strip()
+
+    entitlements = await resolve_user_entitlements(db, current_user)
+    portal_info = next((p for p in entitlements["portals"] if p["platform_key"] == platform_key), None)
+    if not portal_info:
+        raise HTTPException(status_code=404, detail=f"Portal '{platform_key}' is not registered in portal catalog.")
+    if not portal_info["has_access"]:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Portal '{portal_info['name']}' is locked ({portal_info.get('locked_reason')}).",
+        )
+
+    portal_res = await db.execute(select(PortalCatalog).filter(PortalCatalog.platform_key == platform_key))
+    portal = portal_res.scalars().first()
+    if not portal:
+        raise HTTPException(status_code=404, detail="Portal catalog entry not found.")
+
+    conn_res = await db.execute(
+        select(UserPlatformConnection).filter(
+            UserPlatformConnection.user_id == current_user.id,
+            UserPlatformConnection.portal_id == portal.id,
+        )
+    )
+    conn = conn_res.scalars().first()
+
+    # Enforce plan portal connection quota on new connections
+    if not conn or not conn.is_connected:
+        connected_res = await db.execute(
+            select(UserPlatformConnection)
+            .join(PortalCatalog, UserPlatformConnection.portal_id == PortalCatalog.id)
+            .filter(
+                UserPlatformConnection.user_id == current_user.id,
+                UserPlatformConnection.is_connected == True,
+                PortalCatalog.auth_type != "public_ats",
+            )
+        )
+        active_manual_count = len(connected_res.scalars().all())
+        max_portals = int(entitlements["plan"].get("max_connected_portals", 4))
+        if portal.auth_type != "public_ats" and active_manual_count >= max_portals:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Connected portal limit ({max_portals}) reached on {entitlements['plan']['name']}.",
+            )
+
+    if not conn:
+        conn = UserPlatformConnection(user_id=current_user.id, portal_id=portal.id)
+        db.add(conn)
 
     storage_state = payload.get("storage_state")
     session_cookie = payload.get("session_cookie")
     username = payload.get("username")
     password = payload.get("password")
     api_key = payload.get("api_key")
-    source = payload.get("source", "manual")
-
-    res = await db.execute(select(PlatformConnection).filter(PlatformConnection.platform_key == platform_key))
-    platform = res.scalars().first()
-    if not platform:
-        platform = PlatformConnection(platform_key=platform_key, name=platform_key.capitalize())
-        db.add(platform)
+    source = str(payload.get("source", "manual"))
 
     cookies_count = 0
+    state_path = session_store.get_state_path(platform_key, user_id=current_user.id)
     if isinstance(storage_state, dict) and storage_state.get("cookies"):
-        session_store.save_storage_state(platform_key, storage_state)
+        state_path = session_store.save_storage_state(platform_key, storage_state, user_id=current_user.id)
         cookies_count = len(storage_state["cookies"])
     elif session_cookie:
-        session_store.save_manual_cookie(platform_key, str(session_cookie))
+        cookie_names: List[str] = portal.auth_cookie_names or []
+        domains: List[str] = portal.domains or []
+        state_path = session_store.save_manual_cookie(
+            platform_key,
+            str(session_cookie),
+            user_id=current_user.id,
+            cookie_name=cookie_names[0] if cookie_names else None,
+            domain=domains[0] if domains else None,
+        )
         cookies_count = 1
 
-    platform.is_connected = True
-    platform.profile_sync_status = "extension_synced" if source == "extension" else "connected"
-    platform.last_synced_at = datetime.datetime.now(datetime.timezone.utc)
-    platform.session_data = {
+    now = datetime.datetime.now(datetime.timezone.utc)
+    conn.is_connected = True
+    conn.session_state_path = state_path
+    conn.profile_sync_status = "extension_synced" if source == "extension" else "connected"
+    conn.last_verified_at = now
+    conn.last_error = None
+    conn.session_metadata = {
         "source": source,
         "cookies_count": cookies_count,
-        "has_storage_state": session_store.has_session(platform_key),
-        "api_key": api_key,
+        "has_storage_state": session_store.has_session(platform_key, user_id=current_user.id),
+        "has_api_key": bool(api_key),
     }
-    platform.credentials = {"username": username, "password": password} if username else {}
+    if username or api_key:
+        conn.encrypted_credentials = encrypt_secret(
+            {"username": username, "password": password, "api_key": api_key}
+        )
 
     await db.commit()
-    await db.refresh(platform)
+    refreshed_entitlements = await resolve_user_entitlements(db, current_user)
+    updated_portal = next((p for p in refreshed_entitlements["portals"] if p["platform_key"] == platform_key), None)
     return {
         "success": True,
-        "message": f"Connected to {platform.name} ({cookies_count} cookies persisted).",
-        "platform": platform,
+        "message": f"Connected {portal.name} for {current_user.email} ({cookies_count} cookies saved).",
+        "platform": updated_portal,
     }
 
 
 @router.post("/platforms/disconnect")
-async def disconnect_platform(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+async def disconnect_platform(
+    payload: Dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     platform_key_raw = payload.get("platform_key")
     if not platform_key_raw:
         return {"success": False, "message": "platform_key is required"}
-    platform_key: str = str(platform_key_raw).lower().strip()
+    platform_key = str(platform_key_raw).lower().strip()
 
-    session_store.delete_session(platform_key)
+    session_store.delete_session(platform_key, user_id=current_user.id)
 
-    res = await db.execute(select(PlatformConnection).filter(PlatformConnection.platform_key == platform_key))
-    platform = res.scalars().first()
-    if platform:
-        platform.is_connected = False
-        platform.profile_sync_status = "disconnected"
-        platform.session_data = {}
-        platform.credentials = {}
-        await db.commit()
-        await db.refresh(platform)
+    portal_res = await db.execute(select(PortalCatalog).filter(PortalCatalog.platform_key == platform_key))
+    portal = portal_res.scalars().first()
+    if portal:
+        conn_res = await db.execute(
+            select(UserPlatformConnection).filter(
+                UserPlatformConnection.user_id == current_user.id,
+                UserPlatformConnection.portal_id == portal.id,
+            )
+        )
+        conn = conn_res.scalars().first()
+        if conn:
+            conn.is_connected = False
+            conn.profile_sync_status = "disconnected"
+            conn.session_metadata = {}
+            conn.encrypted_credentials = None
+            conn.session_state_path = None
+            await db.commit()
 
-    return {"success": True, "message": f"Disconnected {platform_key}", "platform": platform}
+    entitlements = await resolve_user_entitlements(db, current_user)
+    updated_portal = next((p for p in entitlements["portals"] if p["platform_key"] == platform_key), None)
+    return {"success": True, "message": f"Disconnected {platform_key}", "platform": updated_portal}
 
 
 @router.post("/sync")
-async def sync_platforms(db: AsyncSession = Depends(get_db)):
-    """Verifies real session state on disk and readiness across all connected platforms."""
+async def sync_platforms(
+    payload: Dict[str, Any] = {},
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Verifies session files on disk for this user, and if push_profile_fields is requested
+    (or called via /sync-portals), synchronizes Master Profile fields onto connected portals.
+    """
     now = datetime.datetime.now(datetime.timezone.utc)
-    res = await db.execute(select(PlatformConnection))
-    platforms = res.scalars().all()
+    entitlements = await resolve_user_entitlements(db, current_user)
 
-    synced_names = []
-    stale_names = []
-    for p in platforms:
-        if p.auth_type == "public_ats":
-            p.is_connected = True
-            p.last_synced_at = now
-            p.profile_sync_status = "24/7 Cloud Ready"
-            synced_names.append(p.name)
-        elif p.is_connected:
-            if session_store.has_session(p.platform_key):
-                p.last_synced_at = now
-                p.profile_sync_status = "session_verified"
-                synced_names.append(p.name)
+    synced_names: List[str] = []
+    stale_names: List[str] = []
+
+    for item in entitlements["portals"]:
+        if not item["has_access"]:
+            continue
+        if item["auth_type"] == "public_ats":
+            synced_names.append(item["name"])
+            continue
+        if item["is_connected"]:
+            conn_res = await db.execute(
+                select(UserPlatformConnection).filter(
+                    UserPlatformConnection.user_id == current_user.id,
+                    UserPlatformConnection.portal_id == item["portal_id"],
+                )
+            )
+            conn = conn_res.scalars().first()
+            if session_store.has_session(item["platform_key"], user_id=current_user.id):
+                if conn:
+                    conn.last_verified_at = now
+                    conn.profile_sync_status = "session_verified"
+                synced_names.append(item["name"])
             else:
-                p.is_connected = False
-                p.profile_sync_status = "session_missing"
-                stale_names.append(p.name)
+                if conn:
+                    conn.is_connected = False
+                    conn.profile_sync_status = "session_missing"
+                stale_names.append(item["name"])
 
     await db.commit()
-    msg_parts = []
+
+    sync_results: List[Dict[str, Any]] = []
+    if payload.get("sync_profile_fields"):
+        prof_res = await db.execute(
+            select(CandidateProfile).filter(CandidateProfile.user_id == current_user.id)
+        )
+        profile = prof_res.scalars().first()
+        if profile:
+            portal_sync_res = await sync_master_profile_to_portals(
+                db=db,
+                user=current_user,
+                profile=profile,
+                portal_keys=payload.get("portal_keys"),
+            )
+            sync_results = portal_sync_res.get("results", [])
+
+    msg_parts: List[str] = []
     if synced_names:
-        msg_parts.append(f"Verified {len(synced_names)} active platform(s): {', '.join(synced_names)}.")
+        msg_parts.append(f"Verified {len(synced_names)} active portal(s): {', '.join(synced_names)}.")
     if stale_names:
-        msg_parts.append(f"Missing session files for {', '.join(stale_names)} — re-sync via Chrome Companion Extension.")
+        msg_parts.append(f"Missing sessions for {', '.join(stale_names)} — re-sync via Chrome Companion.")
     return {
         "success": True,
-        "message": " ".join(msg_parts) or "No active connected platforms to verify.",
+        "message": " ".join(msg_parts) or "No active connected portals to verify.",
         "synced_platforms": synced_names,
+        "portal_sync_results": sync_results,
     }
+
+
+@router.post("/sync-portals")
+async def push_master_profile_to_portals(
+    payload: Dict[str, Any] = {},
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Pushes Master Profile headline, summary, skills & ATS resume to connected portals."""
+    prof_res = await db.execute(
+        select(CandidateProfile).filter(CandidateProfile.user_id == current_user.id)
+    )
+    profile = prof_res.scalars().first()
+    if not profile or not (profile.full_name or "").strip():
+        raise HTTPException(status_code=400, detail="Save your Master Profile before syncing portals.")
+
+    return await sync_master_profile_to_portals(
+        db=db,
+        user=current_user,
+        profile=profile,
+        portal_keys=payload.get("portal_keys"),
+    )
+
+
+@router.get("/sync-logs")
+async def list_portal_sync_logs(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(PortalSyncLog, PortalCatalog)
+            .join(PortalCatalog, PortalSyncLog.portal_id == PortalCatalog.id)
+            .filter(PortalSyncLog.user_id == current_user.id)
+            .order_by(PortalSyncLog.created_at.desc())
+            .limit(30)
+        )
+    ).all()
+    return [
+        {
+            "id": log.id,
+            "platform_key": portal.platform_key,
+            "portal_name": portal.name,
+            "status": log.status,
+            "fields_synced": log.fields_synced or [],
+            "fields_skipped": log.fields_skipped or [],
+            "message": log.message,
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+        }
+        for log, portal in rows
+    ]

@@ -9,24 +9,59 @@ import {
   DiscoveredJobSummary,
   ProcessedJobSummary,
   ApplicationRecordItem,
+  AuthUser,
+  PortalSyncLogItem,
+  AdminOverviewData,
 } from '../types';
 
 const BASE_URL = '/api';
+const TOKEN_STORAGE_KEY = 'huntflow_jwt';
+
+export function getAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setAuthToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
+  if (token) {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
 
 interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
 }
 
-/**
- * Centralized, typed HTTP client wrapper.
- * Automatically handles JSON headers, body stringification, base URL, and error checking.
- */
+export class ApiError extends Error {
+  status: number;
+  requiresVerification?: boolean;
+  email?: string;
+  otpChannel?: string;
+
+  constructor(
+    message: string,
+    status: number,
+    extra?: { requiresVerification?: boolean; email?: string; otpChannel?: string },
+  ) {
+    super(message);
+    this.status = status;
+    this.requiresVerification = extra?.requiresVerification;
+    this.email = extra?.email;
+    this.otpChannel = extra?.otpChannel;
+  }
+}
+
 async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
   const { body, headers, ...rest } = options;
+  const token = getAuthToken();
   const config: RequestInit = {
     ...rest,
     headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -36,24 +71,82 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
   if (!res.ok) {
     let errorDetail = `Request failed with status ${res.status}`;
+    let extra: { requiresVerification?: boolean; email?: string; otpChannel?: string } | undefined;
     try {
       const errJson = await res.json();
       errorDetail = errJson.detail || errJson.message || errorDetail;
+      extra = {
+        requiresVerification: Boolean(errJson.requires_verification),
+        email: errJson.email,
+        otpChannel: errJson.otp_channel,
+      };
     } catch {
-      // Ignore JSON parse errors on non-200 responses
+      // Ignore parse errors
     }
-    throw new Error(errorDetail);
+    if (res.status === 401 && !endpoint.startsWith('/v1/auth/')) {
+      setAuthToken(null);
+    }
+    throw new ApiError(errorDetail, res.status, extra);
   }
 
   return res.json();
 }
 
-// Request helpers
-const get = <T>(endpoint: string, options?: RequestOptions) => request<T>(endpoint, { method: 'GET', ...options });
-const post = <T>(endpoint: string, body?: unknown, options?: RequestOptions) => request<T>(endpoint, { method: 'POST', body, ...options });
+const get = <T>(endpoint: string, options?: RequestOptions) =>
+  request<T>(endpoint, { method: 'GET', ...options });
+const post = <T>(endpoint: string, body?: unknown, options?: RequestOptions) =>
+  request<T>(endpoint, { method: 'POST', body, ...options });
+const patch = <T>(endpoint: string, body?: unknown, options?: RequestOptions) =>
+  request<T>(endpoint, { method: 'PATCH', body, ...options });
 
 export const API = {
-  // Master Profile & 1-Click Platform Sync
+  // SaaS Authentication, Resend OTP & Account
+  getAuthConfig: () =>
+    get<{ resend_configured: boolean; turnstile_site_key?: string | null; otp_expire_minutes: number }>(
+      '/v1/auth/config',
+    ),
+
+  register: (payload: { email: string; password: string; full_name?: string; turnstile_token?: string }) =>
+    post<{ requires_verification: boolean; email: string; otp_channel: string; message: string }>(
+      '/v1/auth/register',
+      payload,
+    ),
+
+  verifyOtp: async (payload: { email: string; otp: string }) => {
+    const res = await post<{ access_token: string; token_type: string; user: AuthUser }>(
+      '/v1/auth/verify-otp',
+      payload,
+    );
+    setAuthToken(res.access_token);
+    return res;
+  },
+
+  resendOtp: (payload: { email: string; turnstile_token?: string }) =>
+    post<{ success: boolean; already_verified?: boolean; otp_channel?: string; message: string }>(
+      '/v1/auth/resend-otp',
+      payload,
+    ),
+
+  login: async (payload: { email: string; password: string }) => {
+    const res = await post<{ access_token: string; token_type: string; user: AuthUser }>(
+      '/v1/auth/login',
+      payload,
+    );
+    setAuthToken(res.access_token);
+    return res;
+  },
+
+  logout: () => {
+    setAuthToken(null);
+  },
+
+  getMe: () =>
+    get<{ user: AuthUser; portals: PlatformConnection[] }>('/v1/auth/me'),
+
+  rotateExtensionToken: () =>
+    post<{ success: boolean; extension_token: string }>('/v1/auth/extension-token/rotate'),
+
+  // Master Profile & Dynamic Platform Sync
   async getProfile(): Promise<CandidateProfile | null> {
     try {
       return await get<CandidateProfile>('/v1/profile');
@@ -65,20 +158,41 @@ export const API = {
   updateProfile: (profile: Partial<CandidateProfile>) =>
     post<{ success: boolean; profile: CandidateProfile }>('/v1/profile', profile),
 
-  // Platform Connections Management
   getPlatforms: () =>
     get<PlatformConnection[]>('/v1/profile/platforms'),
 
-  connectPlatform: (data: { platform_key: string; session_cookie?: string; username?: string; password?: string; api_key?: string }) =>
-    post<{ success: boolean; message: string; platform: PlatformConnection }>('/v1/profile/platforms/connect', data),
+  connectPlatform: (data: {
+    platform_key: string;
+    session_cookie?: string;
+    username?: string;
+    password?: string;
+    api_key?: string;
+  }) => post<{ success: boolean; message: string; platform: PlatformConnection }>('/v1/profile/platforms/connect', data),
 
   disconnectPlatform: (platform_key: string) =>
     post<{ success: boolean; message: string }>('/v1/profile/platforms/disconnect', { platform_key }),
 
   syncPlatforms: () =>
-    post<{ success: boolean; message: string; synced_platforms: string[] }>('/v1/profile/sync'),
+    post<{ success: boolean; message: string; synced_platforms: string[] }>('/v1/profile/sync', {}),
 
-  // Real Analytics & Pipeline CRM
+  syncPortalsToMaster: (portalKeys?: string[]) =>
+    post<{
+      success: boolean;
+      message: string;
+      results: Array<{
+        platform_key: string;
+        name: string;
+        status: string;
+        fields_synced: string[];
+        fields_skipped: string[];
+        message: string;
+      }>;
+    }>('/v1/profile/sync-portals', portalKeys ? { portal_keys: portalKeys } : {}),
+
+  getSyncLogs: () =>
+    get<PortalSyncLogItem[]>('/v1/profile/sync-logs'),
+
+  // Analytics & Pipeline CRM
   getAnalytics: () =>
     get<AnalyticsOverview>('/v1/analytics/overview'),
 
@@ -100,13 +214,13 @@ export const API = {
       details?: {
         fetched_total?: number;
         new_jobs_ingested?: number;
-        platforms?: Record<string, number>;
+        platforms?: string[];
         keyword_used?: string;
         ingested_jobs?: DiscoveredJobSummary[];
       };
     }>('/v1/jobs/scrape', { keyword, platform }),
 
-  // Autonomous Apply & Freelance Proposal Engine
+  // Autonomous Apply Engine
   startAutoApply: (jobIds: string[], reviewMode: boolean = false) =>
     post<{ success: boolean; message: string }>('/v1/apply/run', { job_ids: jobIds, review_mode: reviewMode }),
 
@@ -129,12 +243,12 @@ export const API = {
       result?: {
         status?: string;
         applied_count?: number;
-        applied_jobs?: string[];
+        applied_jobs?: Array<Record<string, unknown>>;
         processed_jobs?: ProcessedJobSummary[];
         ingest_stats?: {
           fetched_total?: number;
           new_jobs_ingested?: number;
-          platforms?: Record<string, number>;
+          platforms?: string[];
           keyword_used?: string;
           ingested_jobs?: DiscoveredJobSummary[];
         };
@@ -142,7 +256,7 @@ export const API = {
     }>('/v1/daemon/trigger'),
 
   toggleDaemon: (enable: boolean) =>
-    post<{ success: boolean; daemon_running: boolean }>(`/v1/daemon/toggle?enable=${enable}`),
+    post<{ success: boolean; daemon_running: boolean; user_daemon_enabled?: boolean }>(`/v1/daemon/toggle?enable=${enable}`),
 
   // Universal LLM Provider Config
   getLLMConfig: () =>
@@ -150,4 +264,28 @@ export const API = {
 
   updateLLMConfig: (config: Record<string, unknown>) =>
     post<{ status: string; message: string }>('/llm/config', config),
+
+  // SaaS Admin: Plans, Dynamic Portals & Feature Flags
+  getAdminOverview: () =>
+    get<AdminOverviewData>('/v1/admin/overview'),
+
+  upsertPortal: (payload: Record<string, unknown>) =>
+    post<{ success: boolean }>('/v1/admin/portals', payload),
+
+  updatePortal: (portalId: string, payload: Record<string, unknown>) =>
+    patch<{ success: boolean }>(`/v1/admin/portals/${portalId}`, payload),
+
+  updatePlanPortalAccess: (
+    planId: string,
+    payload: { portal_id: string; can_scrape?: boolean; can_auto_apply?: boolean; can_sync_profile?: boolean },
+  ) => post<{ success: boolean }>(`/v1/admin/plans/${planId}/portals`, payload),
+
+  upsertFeatureFlag: (payload: { flag_key: string; description?: string; default_enabled?: boolean; min_tier_level?: number }) =>
+    post<{ success: boolean }>('/v1/admin/feature-flags', payload),
+
+  updateUserPlan: (userId: string, payload: { plan_id?: string; plan_key?: string; role?: string; is_active?: boolean }) =>
+    post<{ success: boolean }>(`/v1/admin/users/${userId}/plan`, payload),
+
+  setUserOverride: (userId: string, payload: { flag_key: string; is_enabled?: boolean; reason?: string; remove?: boolean }) =>
+    post<{ success: boolean }>(`/v1/admin/users/${userId}/overrides`, payload),
 };

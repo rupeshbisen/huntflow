@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef } from "react";
 import { Terminal, Play, ExternalLink, Sparkles, CheckCircle2, AlertCircle } from "lucide-react";
+import { getAuthToken } from "../services/api";
 import {
   TelemetryLog,
   DiscoveredJobSummary,
@@ -35,7 +36,11 @@ export const TelemetryStage: React.FC<TelemetryStageProps> = ({
   const logEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const eventSource = new EventSource("/api/v1/apply/stream");
+    const token = getAuthToken();
+    const streamUrl = token
+      ? `/api/v1/apply/stream?token=${encodeURIComponent(token)}`
+      : "/api/v1/apply/stream";
+    const eventSource = new EventSource(streamUrl);
 
     eventSource.addEventListener("log", (event: MessageEvent<string>) => {
       try {

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.job import JobListing
 from backend.app.models.profile import CandidateProfile
+from backend.app.models.saas import PortalCatalog, UserJobMatch
 from backend.app.agents.ranking_agent import ranking_agent
 from backend.app.agents.embedding_engine import embedding_engine
 from backend.app.core.utils import extract_skill_names
@@ -215,15 +216,20 @@ class JobIngestor:
     async def ingest_jobs(
         self,
         db: AsyncSession,
+        user_id: Optional[str] = None,
         keyword: Optional[str] = None,
         platforms: Optional[List[str]] = None,
         max_new_jobs: int = 25,
+        discovered_via: str = "daemon",
     ) -> Dict[str, Any]:
         """
-        Fetches live jobs from public zero-login APIs using the Master Profile's
-        target_roles, headline, skills, and workplace preference.
+        Fetches live jobs from zero-login public ATS & job feeds tailored to a user's
+        Master Profile, upserts canonical JobListing rows, and computes per-user UserJobMatch rankings.
         """
-        prof_res = await db.execute(select(CandidateProfile).limit(1))
+        if user_id:
+            prof_res = await db.execute(select(CandidateProfile).filter(CandidateProfile.user_id == user_id))
+        else:
+            prof_res = await db.execute(select(CandidateProfile).limit(1))
         profile = prof_res.scalars().first()
         profile_dict = (
             {k: v for k, v in profile.__dict__.items() if not k.startswith("_")}
@@ -233,6 +239,8 @@ class JobIngestor:
 
         skill_names = extract_skill_names(profile_dict.get("skills"), limit=8)
         target_roles = [str(r).strip() for r in (profile_dict.get("target_roles") or []) if r and str(r).strip()]
+        preferred_locations = [str(l).strip().lower() for l in (profile_dict.get("preferred_locations") or []) if l and str(l).strip()]
+        excluded_companies = {str(c).strip().lower() for c in (profile_dict.get("excluded_companies") or []) if c and str(c).strip()}
         headline = str(profile_dict.get("headline") or "").strip()
         workplace_pref = str(profile_dict.get("workplace_preference") or "").strip()
 
@@ -243,8 +251,6 @@ class JobIngestor:
         if headline and headline not in role_keywords:
             role_keywords.append(headline)
 
-        # Pick concise query term for Remotive search API
-        remotive_queries: List[str] = []
         if keyword and keyword.strip():
             remotive_queries = [keyword.strip()]
         elif target_roles:
@@ -281,88 +287,120 @@ class JobIngestor:
             if "arbeitnow" in target_platforms:
                 tasks.append(self._fetch_arbeitnow(client))
 
-            results = await asyncio.gather(*tasks, return_exceptions=True)
+            results = await asyncio.gather(*tasks, return_exceptions=True) if tasks else []
 
         valid_lists = [res for res in results if isinstance(res, list) and res]
         candidates: List[Dict[str, Any]] = [
             item for group in zip_longest(*valid_lists) for item in group if item is not None
         ]
 
-        # Filter & sort candidates by Master Profile relevance
+        # Filter & sort candidates by Master Profile relevance & preferences
         has_profile_criteria = bool(role_keywords or skill_names)
         scored_candidates: List[tuple[int, Dict[str, Any]]] = []
         for job in candidates:
             if not job.get("apply_url"):
                 continue
+            comp_lower = (job.get("company") or "").strip().lower()
+            if comp_lower and comp_lower in excluded_companies:
+                continue
             rel = _profile_relevance_score(job, role_keywords, skill_names, workplace_pref)
+            loc_lower = (job.get("location") or "").lower()
+            if preferred_locations and any(pl in loc_lower for pl in preferred_locations):
+                rel += 3
             scored_candidates.append((rel, job))
 
         if has_profile_criteria:
             matched = [(rel, j) for rel, j in scored_candidates if rel > 0]
-            # Sort highest profile relevance first while preserving source diversity
             matched.sort(key=lambda pair: pair[0], reverse=True)
             ordered_candidates = [j for _, j in matched] if matched else [j for _, j in scored_candidates]
         else:
             ordered_candidates = [j for _, j in scored_candidates]
 
-        existing_res = await db.execute(select(JobListing.apply_url))
-        existing_urls = {row[0] for row in existing_res.all() if row[0]}
+        # Canonical Portal IDs & existing JobListings by apply_url
+        portals_res = await db.execute(select(PortalCatalog))
+        portal_id_by_key = {p.platform_key.lower(): p.id for p in portals_res.scalars().all()}
+
+        existing_jobs_res = await db.execute(select(JobListing))
+        existing_by_url = {j.apply_url: j for j in existing_jobs_res.scalars().all() if j.apply_url}
+
+        existing_user_job_ids: set[str] = set()
+        if user_id:
+            um_res = await db.execute(
+                select(UserJobMatch.job_id).filter(UserJobMatch.user_id == user_id)
+            )
+            existing_user_job_ids = {row[0] for row in um_res.all()}
 
         new_jobs_saved = 0
         platforms_hit = set()
-        added_objs: List[JobListing] = []
+        ingested_jobs: List[Dict[str, Any]] = []
 
         for job_data in ordered_candidates:
             if new_jobs_saved >= max_new_jobs:
                 break
             apply_url = job_data["apply_url"]
-            if apply_url in existing_urls:
+            job_obj = existing_by_url.get(apply_url)
+
+            if user_id and job_obj and job_obj.id in existing_user_job_ids:
                 continue
-            existing_urls.add(apply_url)
+            if not user_id and job_obj is not None:
+                continue
 
             score_data = await ranking_agent.rank_job(job_data, profile_dict)
-            embedding = await embedding_engine.get_embedding(
-                f"{job_data['title']} {job_data['description'][:1200]}"
-            )
 
-            job_obj = JobListing(
-                external_id=job_data.get("external_id"),
-                platform=job_data["platform"],
-                title=job_data["title"],
-                company=job_data["company"],
-                location=job_data.get("location"),
-                workplace_type=job_data.get("workplace_type", "Remote"),
-                apply_url=apply_url,
-                portal_url=job_data.get("portal_url"),
-                description=job_data.get("description"),
-                tags=job_data.get("tags", []),
-                match_score=score_data["match_score"],
-                match_reason=score_data["reasoning"],
-                embedding=embedding,
-                status="DISCOVERED",
-            )
-            db.add(job_obj)
-            added_objs.append(job_obj)
+            if job_obj is None:
+                embedding = await embedding_engine.get_embedding(
+                    f"{job_data['title']} {job_data['description'][:1200]}"
+                )
+                job_obj = JobListing(
+                    portal_id=portal_id_by_key.get(job_data["platform"].lower()),
+                    external_id=job_data.get("external_id"),
+                    platform=job_data["platform"],
+                    title=job_data["title"],
+                    company=job_data["company"],
+                    location=job_data.get("location"),
+                    workplace_type=job_data.get("workplace_type", "Remote"),
+                    apply_url=apply_url,
+                    portal_url=job_data.get("portal_url"),
+                    description=job_data.get("description"),
+                    tags=job_data.get("tags", []),
+                    match_score=score_data["match_score"],
+                    match_reason=score_data["reasoning"],
+                    embedding=embedding,
+                    status="DISCOVERED",
+                )
+                db.add(job_obj)
+                await db.flush()
+                existing_by_url[apply_url] = job_obj
+
+            if user_id:
+                match_obj = UserJobMatch(
+                    user_id=user_id,
+                    job_id=job_obj.id,
+                    match_score=score_data["match_score"],
+                    match_reason=score_data["reasoning"],
+                    status="DISCOVERED",
+                    discovered_via=discovered_via,
+                )
+                db.add(match_obj)
+                existing_user_job_ids.add(job_obj.id)
+
             new_jobs_saved += 1
             platforms_hit.add(job_data["platform"])
+            ingested_jobs.append({
+                "id": job_obj.id,
+                "title": job_obj.title,
+                "company": job_obj.company,
+                "platform": job_obj.platform,
+                "location": job_obj.location,
+                "workplace_type": job_obj.workplace_type,
+                "match_score": score_data["match_score"],
+                "apply_url": job_obj.apply_url,
+                "status": "DISCOVERED",
+            })
 
         if new_jobs_saved > 0:
             await db.commit()
 
-        ingested_jobs = [
-            {
-                "id": obj.id,
-                "title": obj.title,
-                "company": obj.company,
-                "platform": obj.platform,
-                "location": obj.location,
-                "workplace_type": obj.workplace_type,
-                "match_score": obj.match_score,
-                "apply_url": obj.apply_url,
-                "status": obj.status,
-            }
-            for obj in added_objs
-        ]
         ingested_jobs.sort(key=lambda x: x["match_score"] or 0.0, reverse=True)
 
         return {
@@ -372,6 +410,60 @@ class JobIngestor:
             "keyword_used": ", ".join(role_keywords[:2]) or remotive_queries[0],
             "ingested_jobs": ingested_jobs,
         }
+
+    async def match_existing_catalog_for_user(
+        self,
+        db: AsyncSession,
+        user_id: str,
+        allowed_platforms: Optional[List[str]] = None,
+        max_jobs: int = 25,
+    ) -> int:
+        """Scores existing canonical JobListings against a new SaaS user's Master Profile."""
+        prof_res = await db.execute(select(CandidateProfile).filter(CandidateProfile.user_id == user_id))
+        profile = prof_res.scalars().first()
+        profile_dict = {k: v for k, v in profile.__dict__.items() if not k.startswith("_")} if profile else {}
+
+        um_res = await db.execute(select(UserJobMatch.job_id).filter(UserJobMatch.user_id == user_id))
+        existing_ids = {row[0] for row in um_res.all()}
+
+        query = select(JobListing).order_by(JobListing.created_at.desc()).limit(max_jobs * 2)
+        jobs = (await db.execute(query)).scalars().all()
+
+        allowed_lower = {p.lower() for p in allowed_platforms} if allowed_platforms else None
+        added = 0
+        for job in jobs:
+            if added >= max_jobs:
+                break
+            if job.id in existing_ids:
+                continue
+            if allowed_lower is not None and (job.platform or "").lower() not in allowed_lower:
+                continue
+
+            score_data = await ranking_agent.rank_job(
+                {
+                    "title": job.title,
+                    "company": job.company,
+                    "description": job.description,
+                    "tags": job.tags or [],
+                    "workplace_type": job.workplace_type,
+                },
+                profile_dict,
+            )
+            db.add(
+                UserJobMatch(
+                    user_id=user_id,
+                    job_id=job.id,
+                    match_score=score_data["match_score"],
+                    match_reason=score_data["reasoning"],
+                    status="DISCOVERED",
+                    discovered_via="catalog_match",
+                )
+            )
+            added += 1
+
+        if added > 0:
+            await db.commit()
+        return added
 
 
 job_ingestor = JobIngestor()

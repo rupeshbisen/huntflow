@@ -40,6 +40,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     experience: [],
     education: [],
     target_roles: [],
+    preferred_locations: [],
+    excluded_companies: [],
     min_salary: 100000,
     target_salary: 140000,
     salary_currency: "USD",
@@ -47,6 +49,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     authorized_to_work: true,
     requires_sponsorship: false,
     notice_period: "Immediate / 2 Weeks",
+    daemon_enabled: true,
+    auto_apply_review_mode: false,
+    min_match_score: 75,
   };
 
   const [formData, setFormData] = useState<CandidateProfile>(
@@ -425,6 +430,81 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 }
                 className="w-full input-luxury mt-1.5"
               />
+            </div>
+
+            <div className="pt-3 border-t border-white/10 space-y-3">
+              <div className="flex items-center justify-between font-body-sm">
+                <span className="text-on-surface-variant">
+                  Enable 24/7 Preference Scraping
+                </span>
+                <input
+                  type="checkbox"
+                  checked={formData.daemon_enabled ?? true}
+                  onChange={(e) =>
+                    setFormData({ ...formData, daemon_enabled: e.target.checked })
+                  }
+                  className="checkbox-luxury"
+                />
+              </div>
+
+              <div>
+                <label className="font-label-sm text-outline">
+                  24/7 Min Match Score ({formData.min_match_score ?? 75}%)
+                </label>
+                <input
+                  type="range"
+                  min={50}
+                  max={95}
+                  step={5}
+                  value={formData.min_match_score ?? 75}
+                  onChange={(e) =>
+                    setFormData({ ...formData, min_match_score: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#e39364] mt-1 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <label className="font-label-sm text-outline">
+                  Preferred Locations (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Remote, Bangalore, New York"
+                  value={(formData.preferred_locations || []).join(", ")}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      preferred_locations: e.target.value
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                  className="w-full input-luxury mt-1.5 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="font-label-sm text-outline">
+                  Excluded Companies (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Skip specific companies..."
+                  value={(formData.excluded_companies || []).join(", ")}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      excluded_companies: e.target.value
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                  className="w-full input-luxury mt-1.5 text-xs"
+                />
+              </div>
             </div>
           </div>
         </div>

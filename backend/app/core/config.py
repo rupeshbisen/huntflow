@@ -6,6 +6,16 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "HuntFlow"
     VERSION: str = "2.0.0"
     API_V1_STR: str = "/api/v1"
+    APP_ENV: str = os.getenv("APP_ENV", "development")
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "huntflow-secret-production-change-me")
+    ACCESS_TOKEN_EXPIRE_HOURS: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_HOURS", "72"))
+
+    # --- Email OTP Verification (Resend API) & Anti-Bot Protection ---
+    RESEND_API_KEY: Optional[str] = os.getenv("RESEND_API_KEY", None)
+    RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "HuntFlow AI <onboarding@resend.dev>")
+    OTP_EXPIRE_MINUTES: int = int(os.getenv("OTP_EXPIRE_MINUTES", "10"))
+    TURNSTILE_SITE_KEY: Optional[str] = os.getenv("TURNSTILE_SITE_KEY", None)
+    TURNSTILE_SECRET_KEY: Optional[str] = os.getenv("TURNSTILE_SECRET_KEY", None)
     
     # Database (PostgreSQL with native pgvector)
     DATABASE_URL: str = os.getenv(

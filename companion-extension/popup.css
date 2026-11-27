@@ -206,7 +206,8 @@ body {
   gap: 6px;
 }
 
-input[type="url"] {
+input[type="url"],
+input[type="password"] {
   flex: 1;
   background: var(--input-base);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -217,10 +218,21 @@ input[type="url"] {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-input[type="url"]:focus {
+input[type="url"]:focus,
+input[type="password"]:focus {
   border-color: rgba(242, 180, 141, 0.75);
   box-shadow: 0 0 0 3px rgba(227, 147, 100, 0.16);
   outline: none;
+}
+
+.locked-tag {
+  font-size: 9px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(248, 113, 113, 0.12);
+  color: var(--red);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  font-weight: 600;
 }
 
 .hint {

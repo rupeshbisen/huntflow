@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { JobListing, DiscoveredJobSummary } from "../types";
+import { JobListing, DiscoveredJobSummary, PlatformConnection } from "../types";
 import {
   Sparkles,
   MapPin,
@@ -18,10 +18,12 @@ import {
   Target,
   CheckCircle2,
   Layers,
+  Lock,
 } from "lucide-react";
 
 interface JobFeedProps {
   jobs: JobListing[];
+  platforms?: PlatformConnection[];
   onAutoApply: (job: JobListing, reviewMode: boolean) => void;
   onOpenInterviewPrep: (job: JobListing) => void;
   onScrapeJobs: (keyword: string, platform?: string) => void;
@@ -33,6 +35,7 @@ interface JobFeedProps {
 
 export const JobFeed: React.FC<JobFeedProps> = ({
   jobs,
+  platforms: dynamicPlatforms = [],
   onAutoApply,
   onOpenInterviewPrep,
   onScrapeJobs,
@@ -68,21 +71,17 @@ export const JobFeed: React.FC<JobFeedProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const platforms = [
-    "All",
-    "Greenhouse",
-    "Lever",
-    "Remotive",
-    "Arbeitnow",
-    "LinkedIn",
-    "Indeed",
-    "Glassdoor",
-    "Jobright",
-    "Monster",
-    "Naukri",
-    "WorkIndia",
-    "Upwork",
-  ];
+  const portalMetaMap = new Map(
+    dynamicPlatforms.map((p) => [p.name.toLowerCase(), p]),
+  );
+
+  const platforms =
+    dynamicPlatforms.length > 0
+      ? ["All", ...dynamicPlatforms.map((p) => p.name)]
+      : [
+          "All",
+          ...Array.from(new Set(jobs.map((j) => j.platform).filter(Boolean))),
+        ];
 
   const getPlatformCount = (platformName: string) =>
     platformName === "All"
@@ -262,18 +261,22 @@ export const JobFeed: React.FC<JobFeedProps> = ({
             </span>
 
             {visiblePlatforms.map((p) => {
-              const isFreelance = p === "Upwork";
+              const isFreelance = p === "Upwork" || p.toLowerCase().includes("upwork");
               const count = getPlatformCount(p);
               const isSelected = selectedPlatform === p;
+              const meta = portalMetaMap.get(p.toLowerCase());
+              const isLocked = meta ? meta.has_access === false : false;
 
               return (
                 <button
                   key={p}
                   type="button"
                   onClick={() => setSelectedPlatform(p)}
-                  className={`chip-luxury cursor-pointer ${isSelected ? "selected" : ""}`}
+                  title={isLocked ? meta?.locked_reason || "Plan locked" : undefined}
+                  className={`chip-luxury cursor-pointer ${isSelected ? "selected" : ""} ${isLocked ? "opacity-65" : ""}`}
                 >
-                  {isFreelance && (
+                  {isLocked && <Lock className="w-3 h-3 text-outline" />}
+                  {!isLocked && isFreelance && (
                     <Briefcase className="w-3 h-3 text-primary" />
                   )}
                   <span>{p}</span>

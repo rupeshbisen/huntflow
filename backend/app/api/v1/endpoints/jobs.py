@@ -1,12 +1,42 @@
-from fastapi import APIRouter, Depends, Query
+import datetime
+from typing import Any, Dict, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from typing import Optional, Dict, Any
-from backend.app.core.database import get_db
-from backend.app.models.job import JobListing
+
 from backend.app.automation.job_ingestor import job_ingestor
+from backend.app.core.auth import get_current_user
+from backend.app.core.database import get_db
+from backend.app.core.entitlements import get_allowed_scrape_portals, resolve_user_entitlements
+from backend.app.models.job import JobListing
+from backend.app.models.saas import ScrapeRun, User, UserJobMatch
 
 router = APIRouter()
+
+
+def _serialize_user_job(job: JobListing, match: UserJobMatch) -> Dict[str, Any]:
+    return {
+        "id": job.id,
+        "external_id": job.external_id,
+        "platform": job.platform,
+        "title": job.title,
+        "company": job.company,
+        "location": job.location,
+        "workplace_type": job.workplace_type,
+        "apply_url": job.apply_url,
+        "portal_url": job.portal_url,
+        "description": job.description,
+        "requirements": job.requirements or [],
+        "tags": job.tags or [],
+        "salary_min": job.salary_min,
+        "salary_max": job.salary_max,
+        "currency": job.currency,
+        "match_score": match.match_score,
+        "match_reason": match.match_reason,
+        "status": match.status,
+        "created_at": match.created_at.isoformat() if match.created_at else (job.created_at.isoformat() if job.created_at else None),
+    }
+
 
 @router.get("")
 @router.get("/", include_in_schema=False)
@@ -14,51 +44,117 @@ async def list_jobs(
     platform: Optional[str] = None,
     workplace_type: Optional[str] = None,
     min_score: float = Query(0.0, ge=0.0, le=100.0),
-    db: AsyncSession = Depends(get_db)
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
-    query = select(JobListing)
+    entitlements = await resolve_user_entitlements(db, current_user)
+    allowed_platforms = get_allowed_scrape_portals(entitlements)
+
+    base_query = (
+        select(JobListing, UserJobMatch)
+        .join(UserJobMatch, UserJobMatch.job_id == JobListing.id)
+        .filter(UserJobMatch.user_id == current_user.id)
+    )
+
     if platform and platform != "All":
-        query = query.filter(JobListing.platform.ilike(f"%{platform}%"))
+        base_query = base_query.filter(JobListing.platform.ilike(f"%{platform}%"))
     if workplace_type and workplace_type != "All":
-        query = query.filter(JobListing.workplace_type == workplace_type)
+        base_query = base_query.filter(JobListing.workplace_type == workplace_type)
     if min_score > 0:
-        query = query.filter(JobListing.match_score >= min_score)
+        base_query = base_query.filter(UserJobMatch.match_score >= min_score)
 
-    query = query.order_by(JobListing.match_score.desc())
-    result = await db.execute(query)
-    jobs = result.scalars().all()
+    ordered_query = base_query.order_by(UserJobMatch.match_score.desc())
+    rows = (await db.execute(ordered_query)).all()
 
-    # Ingest real live zero-login jobs if database is empty
-    if not jobs:
-        await job_ingestor.ingest_jobs(db=db, max_new_jobs=15)
-        result = await db.execute(query)
-        jobs = result.scalars().all()
+    # Bootstrap user's personalized queue on first visit without wiping global catalog
+    if not rows and (not platform or platform == "All") and min_score == 0.0:
+        matched_count = await job_ingestor.match_existing_catalog_for_user(
+            db=db,
+            user_id=current_user.id,
+            allowed_platforms=allowed_platforms,
+            max_jobs=20,
+        )
+        if matched_count == 0 and allowed_platforms:
+            await job_ingestor.ingest_jobs(
+                db=db,
+                user_id=current_user.id,
+                platforms=allowed_platforms,
+                max_new_jobs=15,
+                discovered_via="initial_feed",
+            )
+        rows = (await db.execute(ordered_query)).all()
 
-    return jobs
+    return [_serialize_user_job(job, match) for job, match in rows]
+
 
 @router.post("/scrape")
-async def trigger_scraper(params: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+async def trigger_scraper(
+    params: Dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     """
-    Triggers live job search ingestion across zero-login ATS boards (Greenhouse, Lever)
-    and public job feeds (Remotive, Arbeitnow), ranking matches via pgvector.
+    Triggers live job search ingestion tailored to current_user's Master Profile
+    across portals unlocked by their SaaS plan & feature flags.
     """
+    entitlements = await resolve_user_entitlements(db, current_user)
+    allowed_scrape = get_allowed_scrape_portals(entitlements)
+    allowed_set = {p.lower() for p in allowed_scrape}
+
     keyword = params.get("keyword")
     platform = params.get("platform")
     platforms = params.get("platforms")
     if platform and not platforms:
         platforms = [platform]
 
+    if platforms:
+        requested = [str(p).lower().strip() for p in platforms if p]
+        disallowed = [p for p in requested if p not in allowed_set]
+        if disallowed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Portal(s) {', '.join(disallowed)} are not unlocked for scraping on your current plan/flags.",
+            )
+        effective_platforms = requested
+    else:
+        effective_platforms = allowed_scrape
+
+    if not effective_platforms:
+        return {
+            "success": False,
+            "message": "No scrape-enabled portals unlocked on your account.",
+            "jobs_ingested": 0,
+            "details": {"fetched_total": 0, "new_jobs_ingested": 0, "ingested_jobs": []},
+        }
+
+    run = ScrapeRun(
+        user_id=current_user.id,
+        trigger_source="manual",
+        keywords_used=[str(keyword)] if keyword else [],
+        portals_queried=effective_platforms,
+        started_at=datetime.datetime.now(datetime.timezone.utc),
+    )
+    db.add(run)
+    await db.flush()
+
     stats = await job_ingestor.ingest_jobs(
         db=db,
+        user_id=current_user.id,
         keyword=keyword,
-        platforms=platforms,
+        platforms=effective_platforms,
         max_new_jobs=25,
+        discovered_via="manual_scrape",
     )
+
+    run.fetched_count = int(stats.get("fetched_total", 0))
+    run.matched_count = int(stats.get("new_jobs_ingested", 0))
+    run.finished_at = datetime.datetime.now(datetime.timezone.utc)
+    await db.commit()
 
     return {
         "success": True,
         "message": (
-            f"Ingested {stats['new_jobs_ingested']} new jobs for '{stats['keyword_used']}' "
+            f"Ingested {stats['new_jobs_ingested']} new matched jobs for '{stats['keyword_used']}' "
             f"(scanned {stats['fetched_total']} live postings)."
         ),
         "jobs_ingested": stats["new_jobs_ingested"],

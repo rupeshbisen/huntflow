@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, JSON, DateTime
+from sqlalchemy import Column, String, Text, JSON, DateTime, ForeignKey
 from sqlalchemy.sql import func
 from backend.app.core.database import Base
 import uuid
@@ -7,6 +7,8 @@ class InterviewPrep(Base):
     __tablename__ = "interview_preps"
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    job_id = Column(String(36), ForeignKey("job_listings.id", ondelete="SET NULL"), nullable=True, index=True)
     company = Column(String(150), nullable=False, index=True)
     role_title = Column(String(200), nullable=False)
     

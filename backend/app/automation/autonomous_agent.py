@@ -53,6 +53,7 @@ class AutonomousAgent:
         resume_path: str,
         review_mode: bool = True,
         log_callback=None,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         def log(level, msg):
             if log_callback:
@@ -78,7 +79,7 @@ class AutonomousAgent:
             return {"success": False, "status": "INVALID_URL", "message": "Job is missing an apply_url."}
 
         # Guard login-required portals when no Chrome Companion session has been synced
-        if platform_key in LOGIN_REQUIRED_PLATFORMS and not session_store.has_session(platform_key):
+        if platform_key in LOGIN_REQUIRED_PLATFORMS and not session_store.has_session(platform_key, user_id=user_id):
             log("WARN", f"{strategy.name} requires an authenticated session. Sync via Chrome Companion Extension first.")
             return {
                 "success": False,

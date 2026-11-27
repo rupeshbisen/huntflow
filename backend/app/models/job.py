@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Text, JSON, DateTime, Float
+from sqlalchemy import Column, String, Integer, Text, JSON, DateTime, Float, ForeignKey
 from sqlalchemy.sql import func
 from pgvector.sqlalchemy import Vector
 from backend.app.core.database import Base
@@ -9,6 +9,7 @@ class JobListing(Base):
     __tablename__ = "job_listings"
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    portal_id = Column(String(36), ForeignKey("portal_catalog.id", ondelete="SET NULL"), nullable=True, index=True)
     external_id = Column(String(100), nullable=True, index=True)
     platform = Column(String(50), nullable=False, index=True) # Greenhouse, Lever, LinkedIn, Indeed, Naukri, WorkIndia
     

@@ -7,7 +7,9 @@ class ApplicationRecord(Base):
     __tablename__ = "application_records"
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     job_id = Column(String(36), ForeignKey("job_listings.id"), nullable=False, index=True)
+    user_job_match_id = Column(String(36), ForeignKey("user_job_matches.id", ondelete="SET NULL"), nullable=True, index=True)
     platform = Column(String(50), nullable=False)
     
     # State tracking: DISCOVERED -> TAILORED -> APPLIED -> SCREENING -> INTERVIEW -> OFFER -> REJECTED

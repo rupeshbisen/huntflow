@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from backend.app.core.config import settings
 from backend.app.core.database import engine
+from backend.app.core.migrations import run_saas_migrations_and_seed
 from backend.app.models import Base
 from backend.app.api.v1.api import api_router
 from backend.app.api.compat import compat_router
@@ -13,13 +14,14 @@ from backend.app.scheduler.autonomous_daemon import autonomous_daemon
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Ensure database extensions and schema tables exist
+    # Startup: Ensure database extensions, schema tables, SaaS migrations, and seed data exist
     try:
         async with engine.begin() as conn:
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
             await conn.execute(text('CREATE EXTENSION IF NOT EXISTS "uuid-ossp";'))
             await conn.run_sync(Base.metadata.create_all)
-            print("[Database Startup]: All tables and vector extensions verified successfully.")
+        await run_saas_migrations_and_seed()
+        print("[Database Startup]: All SaaS tables, migrations, plans, portals & feature flags verified.")
     except Exception as e:
         print(f"[Database Startup Notice]: {e}")
 

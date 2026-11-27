@@ -12,12 +12,18 @@ import {
   ExternalLink,
   CloudLightning,
   Copy,
-  Check
+  Check,
+  UploadCloud,
 } from 'lucide-react';
-import { PlatformConnection } from '../types';
+import { PlatformConnection, PortalSyncLogItem } from '../types';
 
 interface PlatformModalProps {
   platforms: PlatformConnection[];
+  extensionToken?: string | null;
+  onRotateExtensionToken?: () => Promise<void>;
+  onSyncPortalsToMaster?: () => Promise<void>;
+  syncingPortals?: boolean;
+  syncLogs?: PortalSyncLogItem[];
   onClose: () => void;
   onConnect: (data: { platform_key: string; session_cookie?: string; username?: string; password?: string; api_key?: string }) => Promise<void>;
   onDisconnect: (platform_key: string) => Promise<void>;
@@ -26,25 +32,19 @@ interface PlatformModalProps {
   syncing: boolean;
 }
 
-const PORTAL_LOGIN_URLS: Record<string, string> = {
-  linkedin: 'https://www.linkedin.com/login',
-  naukri: 'https://www.naukri.com/nlogin/login',
-  indeed: 'https://secure.indeed.com/auth',
-  glassdoor: 'https://www.glassdoor.com/profile/login_input.htm',
-  upwork: 'https://www.upwork.com/ab/account-security/login',
-  jobright: 'https://jobright.ai/',
-  monster: 'https://www.monster.com/',
-  workindia: 'https://www.workindia.in/',
-};
-
 export const PlatformModal: React.FC<PlatformModalProps> = ({
   platforms,
+  extensionToken,
+  onRotateExtensionToken,
+  onSyncPortalsToMaster,
+  syncingPortals = false,
+  syncLogs = [],
   onClose,
   onConnect,
   onDisconnect,
   onSync,
   onRefresh,
-  syncing
+  syncing,
 }) => {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [authMode, setAuthMode] = useState<'extension' | 'cookie'>('extension');
@@ -52,6 +52,8 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [copiedUrl, setCopiedUrl] = useState<boolean>(false);
+  const [copiedToken, setCopiedToken] = useState<boolean>(false);
+  const [rotatingToken, setRotatingToken] = useState<boolean>(false);
 
   const handleOpenConfig = (p: PlatformConnection) => {
     setSelectedKey(p.platform_key);
@@ -65,7 +67,7 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
       await onConnect({
         platform_key,
         session_cookie: cookieVal,
-        api_key: cookieVal
+        api_key: cookieVal,
       });
       setSelectedKey(null);
     } finally {
@@ -90,107 +92,168 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
     setTimeout(() => setCopiedUrl(false), 2000);
   };
 
+  const handleCopyToken = () => {
+    if (!extensionToken) return;
+    navigator.clipboard?.writeText(extensionToken);
+    setCopiedToken(true);
+    setTimeout(() => setCopiedToken(false), 2000);
+  };
+
+  const handleRotateToken = async () => {
+    if (!onRotateExtensionToken) return;
+    setRotatingToken(true);
+    try {
+      await onRotateExtensionToken();
+    } finally {
+      setRotatingToken(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-curtain">
-      <div className="modal-surface p-7 max-w-2xl w-full max-h-[88vh] flex flex-col justify-between space-y-5">
+      <div className="modal-surface p-6 max-w-2xl w-full max-h-[90vh] flex flex-col justify-between space-y-4">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-tertiary-accent/40 pb-4">
+        <div className="flex items-center justify-between border-b border-white/10 pb-3.5">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-input-base border border-tertiary-accent/60 text-primary-container">
+            <div className="p-2.5 rounded-xl bg-input-base border border-white/10 text-primary">
               <Globe2 className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-headline-sm text-on-surface">Connected Platforms &amp; Portals</h3>
-              <p className="font-body-sm text-on-surface-variant">
-                Zero-login ATS boards run 24/7 automatically; connect personal portals natively via Chrome Companion
+              <h3 className="font-headline-sm text-on-surface">Dynamic Portals &amp; Master Profile Sync</h3>
+              <p className="font-body-sm text-on-surface-variant text-xs">
+                Portals, feature flags, and session state loaded dynamically from PostgreSQL
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 rounded-full text-outline hover:text-on-surface hover:bg-surface-bright transition-all cursor-pointer"
+            className="p-2 rounded-lg text-outline hover:text-on-surface hover:bg-white/5 transition-all cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Strategy Banner */}
-        <div className="p-3.5 rounded-2xl bg-input-base border border-primary-container/30 flex items-start gap-3 text-xs">
-          <CloudLightning className="w-4 h-4 text-primary-container shrink-0 mt-0.5" />
-          <div className="text-on-surface-variant leading-relaxed">
-            <strong className="text-on-surface">Hybrid 24/7 Cloud + Native OAuth:</strong> Public ATS portals (<strong>Greenhouse, Lever</strong>) work 24/7 with zero login. For portals using Google/Apple OAuth or 2FA (<strong>LinkedIn, Naukri, Indeed</strong>), sign in normally in Chrome and sync in 1 click using the <code className="px-1.5 py-0.5 rounded bg-surface text-primary-container font-mono">companion-extension/</code> folder.
+        {/* Extension Pairing Token Card */}
+        {extensionToken && (
+          <div className="p-3.5 rounded-xl bg-input-base border border-primary/25 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-semibold text-on-surface flex items-center gap-1.5">
+                <Puzzle className="w-3.5 h-3.5 text-primary" />
+                <span>Chrome Companion Pairing Token</span>
+              </div>
+              <div className="font-mono text-[11px] text-outline truncate max-w-xs">
+                {extensionToken}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={handleCopyToken} className="btn-secondary py-1.5 px-2.5 text-xs">
+                {copiedToken ? <Check className="w-3.5 h-3.5 text-secondary" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedToken ? 'Copied' : 'Copy Token'}</span>
+              </button>
+              {onRotateExtensionToken && (
+                <button
+                  type="button"
+                  onClick={() => void handleRotateToken()}
+                  disabled={rotatingToken}
+                  className="btn-secondary py-1.5 px-2.5 text-xs"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${rotatingToken ? 'animate-spin' : ''}`} />
+                  <span>Rotate</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Content List */}
-        <div className="overflow-y-auto terminal-scroll pr-2 space-y-3 flex-1">
-          {platforms.map(p => {
+        {/* Dynamic Portals List */}
+        <div className="overflow-y-auto terminal-scroll pr-1.5 space-y-2.5 flex-1">
+          {platforms.map((p) => {
             const isPublicAts = p.auth_type === 'public_ats';
+            const hasAccess = p.has_access !== false;
             const isSelected = selectedKey === p.platform_key;
             const isSaving = savingKey === p.platform_key;
-            const loginUrl = PORTAL_LOGIN_URLS[p.platform_key];
 
             return (
               <div
                 key={p.platform_key}
-                className={`p-4 rounded-2xl border transition-all ${
-                  p.is_connected || isPublicAts
-                    ? 'bg-input-base border-primary-container/50 shadow-sm'
-                    : 'bg-input-base/70 border-tertiary-accent/40'
+                className={`p-3.5 rounded-xl border transition-all ${
+                  !hasAccess
+                    ? 'bg-input-base/40 border-white/[0.06] opacity-75'
+                    : p.is_connected || isPublicAts
+                      ? 'bg-input-base border-primary/35'
+                      : 'bg-input-base/75 border-white/10'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className={`w-2.5 h-2.5 rounded-full ${
-                        p.is_connected || isPublicAts
-                          ? 'bg-primary shadow-sm shadow-primary-container/50'
-                          : 'bg-tertiary-accent'
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                        !hasAccess
+                          ? 'bg-outline/40'
+                          : p.is_connected || isPublicAts
+                            ? 'bg-secondary'
+                            : 'bg-outline'
                       }`}
                     />
-                    <div>
-                      <div className="font-semibold text-sm text-on-surface flex items-center gap-2">
-                        {p.name}
-                        {isPublicAts ? (
-                          <span className="chip-luxury text-[9.5px] py-0.5 px-2 bg-surface-container-highest border-primary-container/40 text-primary">
-                            24/7 Cloud Ready (No Login)
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-on-surface flex flex-wrap items-center gap-2">
+                        <span>{p.name}</span>
+                        <span className="chip-luxury text-[10px] py-0 px-1.5 font-mono">
+                          T{p.min_tier_level ?? 1}
+                        </span>
+                        {!hasAccess ? (
+                          <span className="inline-flex items-center gap-1 chip-luxury text-[10px] py-0 px-2 bg-error/10 border-error/30 text-error">
+                            <Lock className="w-2.5 h-2.5" />
+                            <span>{p.locked_reason || 'Locked'}</span>
+                          </span>
+                        ) : isPublicAts ? (
+                          <span className="chip-luxury text-[10px] py-0 px-2 bg-secondary/10 border-secondary/35 text-secondary">
+                            24/7 Cloud Ready
                           </span>
                         ) : p.is_connected ? (
-                          <span className="chip-luxury text-[9.5px] py-0.5 px-2 bg-surface-container-highest border-primary-container/40 text-primary">
-                            Connected
+                          <span className="chip-luxury text-[10px] py-0 px-2 bg-secondary/10 border-secondary/35 text-secondary">
+                            Connected ({p.profile_sync_status})
                           </span>
                         ) : (
-                          <span className="chip-luxury text-[9.5px] py-0.5 px-2 bg-surface border-tertiary-accent/50 text-outline">
-                            Disconnected
-                          </span>
+                          <span className="chip-luxury text-[10px] py-0 px-2">Disconnected</span>
                         )}
                       </div>
-                      <div className="font-label-sm text-outline mt-0.5 normal-case">
+
+                      <div className="text-[11px] text-outline mt-0.5 truncate">
                         {isPublicAts
-                          ? 'Public ATS API & direct career form • Zero cookies required'
-                          : p.is_connected && p.last_synced_at
-                          ? `Synced: ${new Date(p.last_synced_at).toLocaleDateString()} • Session stored (${p.profile_sync_status})`
-                          : 'Supports Google/Apple OAuth & 2FA via Chrome Companion'}
+                          ? 'Public ATS API & career form · Zero cookies required'
+                          : p.last_profile_synced_at
+                            ? `Profile synced: ${new Date(p.last_profile_synced_at).toLocaleString()}`
+                            : p.last_synced_at
+                              ? `Session synced: ${new Date(p.last_synced_at).toLocaleDateString()}`
+                              : 'Pair Chrome Companion token or paste session cookie'}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    {isPublicAts ? (
-                      <span className="text-[11px] font-mono text-primary px-2.5 py-1 rounded-full bg-primary/10 border border-primary/30">
-                        Auto-Active
+                  <div className="flex items-center gap-2 shrink-0">
+                    {!hasAccess ? (
+                      <span className="text-[11px] font-mono text-outline px-2.5 py-1 rounded-lg bg-white/5 border border-white/10">
+                        Plan Locked
+                      </span>
+                    ) : isPublicAts ? (
+                      <span className="text-[11px] font-mono text-secondary px-2.5 py-1 rounded-lg bg-secondary/10 border border-secondary/30">
+                        Active
                       </span>
                     ) : p.is_connected ? (
                       <button
-                        onClick={() => onDisconnect(p.platform_key)}
-                        className="px-3.5 py-1.5 rounded-full bg-secondary-container/80 border border-secondary-accent/50 hover:bg-tertiary-accent text-error font-label-sm transition-all cursor-pointer"
+                        type="button"
+                        onClick={() => void onDisconnect(p.platform_key)}
+                        className="btn-secondary py-1.5 px-3 text-xs text-error border-error/30"
                       >
                         Disconnect
                       </button>
                     ) : (
                       <button
+                        type="button"
                         onClick={() => handleOpenConfig(p)}
-                        className="btn-primary py-1.5 px-3.5 text-xs"
+                        className="btn-primary py-1.5 px-3 text-xs"
                       >
                         <Key className="w-3.5 h-3.5" />
                         <span>Connect</span>
@@ -199,133 +262,86 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
                   </div>
                 </div>
 
-                {/* Configuration form accordion */}
-                {isSelected && !isPublicAts && (
-                  <div className="mt-3 pt-3 border-t border-tertiary-accent/40 space-y-3">
-                    {/* Mode Tabs */}
-                    <div className="flex items-center gap-2 border-b border-tertiary-accent/30 pb-2">
+                {isSelected && hasAccess && !isPublicAts && (
+                  <div className="mt-3 pt-3 border-t border-white/10 space-y-3">
+                    <div className="flex items-center gap-2 border-b border-white/10 pb-2">
                       <button
                         type="button"
                         onClick={() => setAuthMode('extension')}
-                        className={`px-3 py-1 text-xs rounded-lg font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
+                        className={`px-3 py-1 text-xs rounded-lg font-medium flex items-center gap-1.5 cursor-pointer ${
                           authMode === 'extension'
-                            ? 'bg-primary-container/20 text-primary-container border border-primary-container/40'
+                            ? 'bg-primary-container/20 text-primary border border-primary/40'
                             : 'text-on-surface-variant hover:text-on-surface'
                         }`}
                       >
                         <Puzzle className="w-3.5 h-3.5" />
-                        <span>Chrome Companion (OAuth &amp; 2FA Safe)</span>
+                        <span>Chrome Companion</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setAuthMode('cookie')}
-                        className={`px-3 py-1 text-xs rounded-lg font-medium transition-all flex items-center gap-1.5 cursor-pointer ${
+                        className={`px-3 py-1 text-xs rounded-lg font-medium flex items-center gap-1.5 cursor-pointer ${
                           authMode === 'cookie'
-                            ? 'bg-primary-container/20 text-primary-container border border-primary-container/40'
+                            ? 'bg-primary-container/20 text-primary border border-primary/40'
                             : 'text-on-surface-variant hover:text-on-surface'
                         }`}
                       >
                         <Lock className="w-3.5 h-3.5" />
-                        <span>Manual Cookie / Token</span>
+                        <span>Manual Cookie</span>
                       </button>
                     </div>
 
                     {authMode === 'extension' ? (
-                      /* Tab 1: Chrome Companion Extension Sync */
-                      <div className="space-y-3 p-2">
-                        <ol className="space-y-2 text-xs text-on-surface-variant list-decimal list-inside">
-                          <li>
-                            In Chrome, open <code className="px-1.5 py-0.5 rounded bg-surface text-on-surface font-mono">chrome://extensions</code>, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong> &rarr; select <code className="px-1.5 py-0.5 rounded bg-surface text-primary-container font-mono">companion-extension/</code>.
-                          </li>
-                          <li>
-                            Sign into <strong>{p.name}</strong> normally in your Chrome browser (Google, Apple, Microsoft OAuth &amp; 2FA all work natively).
-                          </li>
-                          <li>
-                            Click the <strong>HuntFlow Companion</strong> icon in Chrome and click <strong>Sync</strong> next to {p.name}.
-                          </li>
+                      <div className="space-y-2.5 p-1 text-xs text-on-surface-variant">
+                        <ol className="space-y-1.5 list-decimal list-inside">
+                          <li>Paste your <strong>Extension Pairing Token</strong> above into <strong>HuntFlow Companion</strong>.</li>
+                          <li>Sign into <strong>{p.name}</strong> in Chrome (Google OAuth / 2FA supported).</li>
+                          <li>Click <strong>Sync</strong> next to {p.name} inside the Chrome extension.</li>
                         </ol>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                           <div className="flex items-center gap-2">
-                            {loginUrl && (
+                            {p.login_url && (
                               <a
-                                href={loginUrl}
+                                href={p.login_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5"
+                                className="btn-secondary py-1.5 px-3 text-xs"
                               >
                                 <ExternalLink className="w-3.5 h-3.5" />
-                                <span>Open {p.name} Login</span>
+                                <span>Open {p.name}</span>
                               </a>
                             )}
-                            <button
-                              type="button"
-                              onClick={handleCopyApiUrl}
-                              className="btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5"
-                            >
-                              {copiedUrl ? <Check className="w-3.5 h-3.5 text-primary" /> : <Copy className="w-3.5 h-3.5" />}
-                              <span>{copiedUrl ? 'Copied API URL' : 'Copy API URL'}</span>
+                            <button type="button" onClick={handleCopyApiUrl} className="btn-secondary py-1.5 px-3 text-xs">
+                              {copiedUrl ? <Check className="w-3.5 h-3.5 text-secondary" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{copiedUrl ? 'Copied URL' : 'Copy API URL'}</span>
                             </button>
                           </div>
-
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedKey(null)}
-                              className="btn-secondary py-1.5 px-3 text-xs"
-                            >
-                              Close
-                            </button>
-                            {onRefresh && (
-                              <button
-                                type="button"
-                                onClick={handleRefreshStatus}
-                                disabled={refreshing}
-                                className="btn-primary py-1.5 px-3.5 text-xs flex items-center gap-1.5"
-                              >
-                                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                                <span>{refreshing ? 'Checking...' : 'Verify Sync Status'}</span>
-                              </button>
-                            )}
-                          </div>
+                          <button type="button" onClick={() => setSelectedKey(null)} className="btn-secondary py-1.5 px-3 text-xs">
+                            Close
+                          </button>
                         </div>
                       </div>
                     ) : (
-                      /* Tab 2: Manual Cookie / API Key */
-                      <div className="space-y-3 p-2">
-                        <p className="font-body-sm text-xs text-on-surface-variant">
-                          Paste a session cookie directly as a manual fallback. HuntFlow formats it into Playwright storage state automatically.
-                        </p>
-
-                        <div>
-                          <label className="font-label-sm text-on-surface">
-                            Session Cookie (e.g. {p.name === 'LinkedIn' ? 'li_at' : 'APPSESSID / session'})
-                          </label>
-                          <input
-                            type="password"
-                            value={cookieVal}
-                            onChange={e => setCookieVal(e.target.value)}
-                            placeholder={`Paste ${p.name === 'LinkedIn' ? 'li_at' : 'session'} cookie value...`}
-                            className="w-full input-luxury mt-1 font-mono text-xs"
-                          />
-                        </div>
-
-                        <div className="flex justify-end gap-2 pt-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedKey(null)}
-                            className="btn-secondary py-1.5 px-4 text-xs"
-                          >
+                      <div className="space-y-2.5 p-1">
+                        <input
+                          type="password"
+                          value={cookieVal}
+                          onChange={(e) => setCookieVal(e.target.value)}
+                          placeholder={`Paste session cookie for ${p.name}...`}
+                          className="w-full input-luxury font-mono text-xs"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button type="button" onClick={() => setSelectedKey(null)} className="btn-secondary py-1.5 px-3 text-xs">
                             Cancel
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleManualSave(p.platform_key)}
+                            onClick={() => void handleManualSave(p.platform_key)}
                             disabled={isSaving || !cookieVal}
-                            className="btn-primary py-1.5 px-4 text-xs"
+                            className="btn-primary py-1.5 px-3.5 text-xs"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>{isSaving ? 'Connecting...' : 'Save & Persist Session'}</span>
+                            <span>{isSaving ? 'Saving...' : 'Save Session'}</span>
                           </button>
                         </div>
                       </div>
@@ -337,22 +353,47 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
           })}
         </div>
 
+        {/* Recent Master -> Portal Sync Logs */}
+        {syncLogs.length > 0 && (
+          <div className="p-3 rounded-xl bg-surface-container-low border border-white/10 space-y-1.5 max-h-28 overflow-y-auto terminal-scroll">
+            <div className="text-[11px] font-semibold text-primary flex items-center gap-1.5">
+              <CloudLightning className="w-3.5 h-3.5" />
+              <span>Recent Master-to-Portal Sync Results</span>
+            </div>
+            {syncLogs.slice(0, 4).map((log) => (
+              <div key={log.id} className="text-[11px] text-on-surface-variant flex items-start justify-between gap-2">
+                <span className="truncate">
+                  <strong className="text-on-surface">{log.portal_name}</strong> ({log.status}): {log.message}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Footer */}
-        <div className="pt-4 border-t border-tertiary-accent/40 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={onSync}
-              disabled={syncing}
-              className="btn-secondary py-2 px-4 text-xs"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-primary-container ${syncing ? 'animate-spin' : ''}`} />
-              <span>{syncing ? 'Synchronizing...' : 'Sync All Portals'}</span>
+        <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => void onSync()} disabled={syncing} className="btn-secondary py-2 px-3 text-xs">
+              <RefreshCw className={`w-3.5 h-3.5 text-primary ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? 'Verifying...' : 'Verify Sessions'}</span>
             </button>
+            {onSyncPortalsToMaster && (
+              <button
+                type="button"
+                onClick={() => void onSyncPortalsToMaster()}
+                disabled={syncingPortals}
+                className="btn-primary py-2 px-3.5 text-xs"
+              >
+                <UploadCloud className={`w-3.5 h-3.5 ${syncingPortals ? 'animate-pulse' : ''}`} />
+                <span>{syncingPortals ? 'Syncing Profiles...' : 'Sync Master Profile to Portals'}</span>
+              </button>
+            )}
             {onRefresh && (
               <button
-                onClick={handleRefreshStatus}
+                type="button"
+                onClick={() => void handleRefreshStatus()}
                 disabled={refreshing}
-                className="btn-secondary py-2 px-3.5 text-xs"
+                className="btn-secondary py-2 px-3 text-xs"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
@@ -360,10 +401,7 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
             )}
           </div>
 
-          <button
-            onClick={onClose}
-            className="btn-secondary py-2 px-5 text-xs"
-          >
+          <button type="button" onClick={onClose} className="btn-secondary py-2 px-4 text-xs">
             Close
           </button>
         </div>
