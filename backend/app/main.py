@@ -1,9 +1,11 @@
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from backend.app.core.bot_guard import RateLimitExceeded
 from backend.app.core.config import settings
 from backend.app.core.database import engine
 from backend.app.core.migrations import run_saas_migrations_and_seed
@@ -49,6 +51,27 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_exception_handler(request: Request, exc: RateLimitExceeded):
+    return JSONResponse(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        headers={
+            "Retry-After": str(exc.retry_after),
+            "X-RateLimit-Limit": str(exc.limit),
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Window": str(exc.window_seconds),
+        },
+        content={
+            "detail": exc.detail,
+            "error_code": "RATE_LIMITED",
+            "retry_after": exc.retry_after,
+            "limit": exc.limit,
+            "window_seconds": exc.window_seconds,
+            "scope": exc.scope,
+        },
+    )
 
 # Include API Router and Legacy compatibility routes
 app.include_router(compat_router, prefix="/api")

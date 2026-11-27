@@ -1,16 +1,16 @@
-'use client';
+"use client";
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { Navbar } from '../components/Navbar';
-import { JobFeed } from '../components/JobFeed';
-import { TelemetryStage } from '../components/TelemetryStage';
-import { ProfileView } from '../components/ProfileView';
-import { AuthView } from '../components/AuthView';
-import { AdminPanel } from '../components/AdminPanel';
-import { DaemonSettingsModal } from '../components/DaemonSettingsModal';
-import { InterviewModal } from '../components/InterviewModal';
-import { PlatformModal } from '../components/PlatformModal';
-import { API, getAuthToken } from '../services/api';
+import React, { useState, useEffect, useCallback } from "react";
+import { Navbar } from "../components/Navbar";
+import { JobFeed } from "../components/JobFeed";
+import { TelemetryStage } from "../components/TelemetryStage";
+import { ProfileView } from "../components/ProfileView";
+import { AuthView } from "../components/AuthView";
+import { AdminPanel } from "../components/AdminPanel";
+import { DaemonSettingsModal } from "../components/DaemonSettingsModal";
+import { InterviewModal } from "../components/InterviewModal";
+import { PlatformModal } from "../components/PlatformModal";
+import { API, getAuthToken } from "../services/api";
 import {
   AuthUser,
   CandidateProfile,
@@ -23,16 +23,28 @@ import {
   InterviewPrepData,
   ApplicationRecordItem,
   DiscoveredJobSummary,
-} from '../types';
-import { BarChart3, Rocket, Building, ArrowUpRight, ExternalLink, CheckCircle2, Sparkles } from 'lucide-react';
+} from "../types";
+import {
+  BarChart3,
+  Rocket,
+  Building,
+  ArrowUpRight,
+  ExternalLink,
+  CheckCircle2,
+  Sparkles,
+} from "lucide-react";
 
 export default function Home() {
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [activeTab, setActiveTab] = useState<'jobs' | 'profile' | 'telemetry' | 'analytics' | 'admin'>('jobs');
+  const [activeTab, setActiveTab] = useState<
+    "jobs" | "profile" | "telemetry" | "analytics" | "admin"
+  >("jobs");
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [jobs, setJobs] = useState<JobListing[]>([]);
   const [applications, setApplications] = useState<ApplicationRecordItem[]>([]);
-  const [recentDiscovered, setRecentDiscovered] = useState<DiscoveredJobSummary[]>([]);
+  const [recentDiscovered, setRecentDiscovered] = useState<
+    DiscoveredJobSummary[]
+  >([]);
   const [platforms, setPlatforms] = useState<PlatformConnection[]>([]);
   const [syncLogs, setSyncLogs] = useState<PortalSyncLogItem[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
@@ -46,10 +58,21 @@ export default function Home() {
   const [showDaemonModal, setShowDaemonModal] = useState<boolean>(false);
   const [showPlatformModal, setShowPlatformModal] = useState<boolean>(false);
   const [interviewJob, setInterviewJob] = useState<JobListing | null>(null);
-  const [interviewPrepData, setInterviewPrepData] = useState<InterviewPrepData | null>(null);
+  const [interviewPrepData, setInterviewPrepData] =
+    useState<InterviewPrepData | null>(null);
 
   const loadWorkspaceData = useCallback(async () => {
-    const [meData, profData, jobsData, appsData, dStatus, lConfig, platData, analyticsData, logsData] = await Promise.all([
+    const [
+      meData,
+      profData,
+      jobsData,
+      appsData,
+      dStatus,
+      lConfig,
+      platData,
+      analyticsData,
+      logsData,
+    ] = await Promise.all([
       API.getMe().catch(() => null),
       API.getProfile().catch(() => null),
       API.getJobs().catch(() => []),
@@ -123,12 +146,14 @@ export default function Home() {
     setPlatforms([]);
     setSyncLogs([]);
     setAnalytics(null);
-    setActiveTab('jobs');
+    setActiveTab("jobs");
   };
 
   const handleRotateExtensionToken = async () => {
     const res = await API.rotateExtensionToken();
-    setUser((prev) => (prev ? { ...prev, extension_token: res.extension_token } : prev));
+    setUser((prev) =>
+      prev ? { ...prev, extension_token: res.extension_token } : prev,
+    );
   };
 
   const handleSyncPlatforms = async () => {
@@ -139,7 +164,7 @@ export default function Home() {
       setPlatforms(updatedPlatforms);
       alert(res.message);
     } catch {
-      alert('Error verifying portal sessions.');
+      alert("Error verifying portal sessions.");
     } finally {
       setSyncing(false);
     }
@@ -157,19 +182,29 @@ export default function Home() {
       setSyncLogs(logsData);
       alert(res.message);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Error pushing Master Profile to portals.');
+      alert(
+        err instanceof Error
+          ? err.message
+          : "Error pushing Master Profile to portals.",
+      );
     } finally {
       setSyncingPortals(false);
     }
   };
 
-  const handleConnectPlatform = async (data: { platform_key: string; session_cookie?: string; username?: string; password?: string; api_key?: string }) => {
+  const handleConnectPlatform = async (data: {
+    platform_key: string;
+    session_cookie?: string;
+    username?: string;
+    password?: string;
+    api_key?: string;
+  }) => {
     try {
       await API.connectPlatform(data);
       const updated = await API.getPlatforms();
       setPlatforms(updated);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to connect portal.');
+      alert(err instanceof Error ? err.message : "Failed to connect portal.");
     }
   };
 
@@ -179,7 +214,7 @@ export default function Home() {
       const updated = await API.getPlatforms();
       setPlatforms(updated);
     } catch (err) {
-      console.error('Failed to disconnect platform:', err);
+      console.error("Failed to disconnect platform:", err);
     }
   };
 
@@ -194,13 +229,15 @@ export default function Home() {
       setJobs(refreshedJobs);
       setAnalytics(refreshedAnalytics);
     } catch (err) {
-      console.error('Failed to update profile:', err);
+      console.error("Failed to update profile:", err);
     }
   };
 
-  const handleTabChange = (tab: 'jobs' | 'profile' | 'telemetry' | 'analytics' | 'admin') => {
+  const handleTabChange = (
+    tab: "jobs" | "profile" | "telemetry" | "analytics" | "admin",
+  ) => {
     setActiveTab(tab);
-    if (tab === 'analytics' || tab === 'telemetry') {
+    if (tab === "analytics" || tab === "telemetry") {
       Promise.all([
         API.getApplications().catch(() => null),
         API.getDaemonStatus().catch(() => null),
@@ -229,38 +266,44 @@ export default function Home() {
       setJobs(refreshedJobs);
       setAnalytics(refreshedAnalytics);
     } catch (err) {
-      console.error('Error scraping positions:', err);
+      console.error("Error scraping positions:", err);
     } finally {
       setScraping(false);
     }
   };
 
   const handleAutoApply = async (job: JobListing, reviewMode: boolean) => {
-    handleTabChange('telemetry');
+    handleTabChange("telemetry");
     try {
       await API.startAutoApply([job.id], reviewMode);
-      const [refreshedApps, refreshedJobs, refreshedAnalytics] = await Promise.all([
-        API.getApplications().catch(() => []),
-        API.getJobs().catch(() => []),
-        API.getAnalytics().catch(() => null),
-      ]);
+      const [refreshedApps, refreshedJobs, refreshedAnalytics] =
+        await Promise.all([
+          API.getApplications().catch(() => []),
+          API.getJobs().catch(() => []),
+          API.getAnalytics().catch(() => null),
+        ]);
       setApplications(refreshedApps);
       if (refreshedJobs.length > 0) setJobs(refreshedJobs);
       if (refreshedAnalytics) setAnalytics(refreshedAnalytics);
     } catch (err) {
-      console.error('Failed to start auto-apply:', err);
+      console.error("Failed to start auto-apply:", err);
     }
   };
 
   const handleTriggerAutomationHunt = async () => {
     setHunting(true);
-    handleTabChange('telemetry');
+    handleTabChange("telemetry");
     try {
       const res = await API.triggerDaemonCycle();
       if (res.result?.ingest_stats?.ingested_jobs?.length) {
         setRecentDiscovered(res.result.ingest_stats.ingested_jobs);
       }
-      const [refreshedJobs, refreshedApps, refreshedAnalytics, refreshedDaemon] = await Promise.all([
+      const [
+        refreshedJobs,
+        refreshedApps,
+        refreshedAnalytics,
+        refreshedDaemon,
+      ] = await Promise.all([
         API.getJobs(),
         API.getApplications().catch(() => []),
         API.getAnalytics(),
@@ -271,7 +314,7 @@ export default function Home() {
       setAnalytics(refreshedAnalytics);
       setDaemonStatus(refreshedDaemon);
     } catch (err) {
-      console.error('Failed to trigger hunting cycle:', err);
+      console.error("Failed to trigger hunting cycle:", err);
     } finally {
       setHunting(false);
     }
@@ -283,7 +326,7 @@ export default function Home() {
       const prep = await API.getInterviewPrep(job.id);
       setInterviewPrepData(prep);
     } catch (e) {
-      console.error('Error fetching interview prep:', e);
+      console.error("Error fetching interview prep:", e);
     }
   };
 
@@ -293,11 +336,13 @@ export default function Home() {
       const refreshedStatus = await API.getDaemonStatus();
       setDaemonStatus(refreshedStatus);
     } catch (err) {
-      console.error('Error toggling daemon:', err);
+      console.error("Error toggling daemon:", err);
     }
   };
 
-  const connectedPlatformsCount = platforms.filter((p) => p.is_connected).length;
+  const connectedPlatformsCount = platforms.filter(
+    (p) => p.is_connected,
+  ).length;
 
   if (!loading && !user) {
     return <AuthView onAuthenticated={handleAuthenticated} />;
@@ -321,7 +366,7 @@ export default function Home() {
       />
 
       {/* Main Container */}
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 lg:px-10 py-6">
+      <main className="flex-1 max-w-340 w-full mx-auto px-4 sm:px-6 lg:px-10 py-6">
         {loading ? (
           <div className="flex flex-col items-center justify-center h-72 text-on-surface-variant space-y-4">
             <div className="w-10 h-10 border-2 border-primary-container border-t-transparent rounded-full animate-spin" />
@@ -332,7 +377,7 @@ export default function Home() {
         ) : (
           <>
             {/* Tab 1: Job Feed & Real-time Discovery */}
-            {activeTab === 'jobs' && (
+            {activeTab === "jobs" && (
               <JobFeed
                 jobs={jobs}
                 platforms={platforms}
@@ -347,20 +392,22 @@ export default function Home() {
             )}
 
             {/* Tab 2: Live Playwright Telemetry */}
-            {activeTab === 'telemetry' && (
+            {activeTab === "telemetry" && (
               <TelemetryStage
                 onStartRun={handleTriggerAutomationHunt}
                 isRunning={hunting}
-                discoveredJobs={daemonStatus?.last_discovered_jobs ?? recentDiscovered}
+                discoveredJobs={
+                  daemonStatus?.last_discovered_jobs ?? recentDiscovered
+                }
                 processedJobs={daemonStatus?.last_processed_jobs}
                 queuedJobs={jobs}
               />
             )}
 
             {/* Tab 3: Master Profile Manager */}
-            {activeTab === 'profile' && (
+            {activeTab === "profile" && (
               <ProfileView
-                key={profile?.id || user?.id || 'new-profile'}
+                key={profile?.id || user?.id || "new-profile"}
                 profile={profile}
                 onSaveProfile={handleSaveProfile}
                 onOpenPlatformModal={() => setShowPlatformModal(true)}
@@ -368,12 +415,12 @@ export default function Home() {
             )}
 
             {/* Tab 5: SaaS Admin Control Center */}
-            {activeTab === 'admin' && user?.role === 'admin' && (
+            {activeTab === "admin" && user?.role === "admin" && (
               <AdminPanel onEntitlementsChanged={loadWorkspaceData} />
             )}
 
             {/* Tab 4: Real Application Pipeline CRM */}
-            {activeTab === 'analytics' && (
+            {activeTab === "analytics" && (
               <div className="space-y-8">
                 {/* Metrics Grid */}
                 <div className="card-luxury p-8">
@@ -384,7 +431,8 @@ export default function Home() {
                         <span>Application Pipeline & Outcome CRM</span>
                       </h3>
                       <p className="font-body-sm text-on-surface-variant mt-1.5">
-                        Real telemetry aggregated across LinkedIn, Greenhouse, Lever, Upwork, and authenticated portals.
+                        Real telemetry aggregated across LinkedIn, Greenhouse,
+                        Lever, Upwork, and authenticated portals.
                       </p>
                     </div>
 
@@ -400,37 +448,51 @@ export default function Home() {
                   {/* 4 Stat Cards */}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-1">
                     <div className="bg-input-base border border-tertiary-accent/50 p-5 rounded-2xl shadow-sm">
-                      <div className="font-label-sm text-outline">Total Ingested Positions</div>
+                      <div className="font-label-sm text-outline">
+                        Total Ingested Positions
+                      </div>
                       <div className="text-3xl font-bold text-on-surface font-mono mt-2.5">
                         {analytics?.metrics?.total_jobs ?? jobs.length}
                       </div>
-                      <div className="font-body-sm text-on-surface-variant/70 mt-1">Available for matching</div>
+                      <div className="font-body-sm text-on-surface-variant/70 mt-1">
+                        Available for matching
+                      </div>
                     </div>
 
                     <div className="bg-input-base border border-tertiary-accent/50 p-5 rounded-2xl shadow-sm">
-                      <div className="font-label-sm text-outline">Auto-Applied Submissions</div>
+                      <div className="font-label-sm text-outline">
+                        Auto-Applied Submissions
+                      </div>
                       <div className="text-3xl font-bold text-primary font-mono mt-2.5">
                         {analytics?.metrics?.total_applications ?? 0}
                       </div>
-                      <div className="font-body-sm text-on-surface-variant/70 mt-1">Confirmed with ATS receipts</div>
+                      <div className="font-body-sm text-on-surface-variant/70 mt-1">
+                        Confirmed with ATS receipts
+                      </div>
                     </div>
 
                     <div className="bg-input-base border border-tertiary-accent/50 p-5 rounded-2xl shadow-sm">
-                      <div className="font-label-sm text-outline">Interviews & Active Bids</div>
+                      <div className="font-label-sm text-outline">
+                        Interviews & Active Bids
+                      </div>
                       <div className="text-3xl font-bold text-primary-container font-mono mt-2.5">
                         {analytics?.metrics?.interviews_count ?? 0}
                       </div>
                       <div className="font-body-sm text-on-surface-variant/70 mt-1">
-                        Conversion: {analytics?.metrics?.interview_rate ?? '0%'}
+                        Conversion: {analytics?.metrics?.interview_rate ?? "0%"}
                       </div>
                     </div>
 
                     <div className="bg-input-base border border-tertiary-accent/50 p-5 rounded-2xl shadow-sm">
-                      <div className="font-label-sm text-outline">Avg Candidate Fit Score</div>
-                      <div className="text-3xl font-bold text-secondary font-mono mt-2.5">
-                        {analytics?.metrics?.avg_match_score ?? '0%'}
+                      <div className="font-label-sm text-outline">
+                        Avg Candidate Fit Score
                       </div>
-                      <div className="font-body-sm text-on-surface-variant/70 mt-1">Via vector semantic matching</div>
+                      <div className="text-3xl font-bold text-secondary font-mono mt-2.5">
+                        {analytics?.metrics?.avg_match_score ?? "0%"}
+                      </div>
+                      <div className="font-body-sm text-on-surface-variant/70 mt-1">
+                        Via vector semantic matching
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -438,12 +500,22 @@ export default function Home() {
                 {/* Pipeline Stages Breakdown */}
                 {analytics && analytics.pipeline_stages && (
                   <div className="card-luxury p-8">
-                    <h4 className="font-headline-sm text-on-surface mb-5">Requisition Lifecycle Funnel</h4>
+                    <h4 className="font-headline-sm text-on-surface mb-5">
+                      Requisition Lifecycle Funnel
+                    </h4>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3.5">
                       {analytics.pipeline_stages.map((stage, idx) => (
-                        <div key={idx} className="bg-input-base border border-tertiary-accent/40 p-4 rounded-2xl text-center">
-                          <div className="font-label-sm text-outline truncate">{stage.stage}</div>
-                          <div className="text-2xl font-bold font-mono mt-2" style={{ color: stage.color || 'var(--primary)' }}>
+                        <div
+                          key={idx}
+                          className="bg-input-base border border-tertiary-accent/40 p-4 rounded-2xl text-center"
+                        >
+                          <div className="font-label-sm text-outline truncate">
+                            {stage.stage}
+                          </div>
+                          <div
+                            className="text-2xl font-bold font-mono mt-2"
+                            style={{ color: stage.color || "var(--primary)" }}
+                          >
                             {stage.count}
                           </div>
                         </div>
@@ -453,33 +525,54 @@ export default function Home() {
                 )}
 
                 {/* Platform Performance Table */}
-                {analytics && analytics.platform_performance && analytics.platform_performance.length > 0 && (
-                  <div className="card-luxury p-8">
-                    <h4 className="font-headline-sm text-on-surface mb-5">Submission Breakdown by Platform</h4>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left font-body-sm">
-                        <thead>
-                          <tr className="border-b border-tertiary-accent/40 text-outline font-label-sm">
-                            <th className="py-3.5 px-4">Platform</th>
-                            <th className="py-3.5 px-4">Applications Submitted</th>
-                            <th className="py-3.5 px-4">Interviews Generated</th>
-                            <th className="py-3.5 px-4">Interview Success Rate</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-tertiary-accent/25">
-                          {analytics.platform_performance.map((p, idx) => (
-                            <tr key={idx} className="hover:bg-surface-bright/30 transition-colors">
-                              <td className="py-3.5 px-4 font-semibold text-on-surface">{p.platform}</td>
-                              <td className="py-3.5 px-4 text-on-surface-variant font-mono">{p.applied}</td>
-                              <td className="py-3.5 px-4 text-primary font-mono">{p.interviews}</td>
-                              <td className="py-3.5 px-4 text-primary-container font-mono">{p.success_rate}</td>
+                {analytics &&
+                  analytics.platform_performance &&
+                  analytics.platform_performance.length > 0 && (
+                    <div className="card-luxury p-8">
+                      <h4 className="font-headline-sm text-on-surface mb-5">
+                        Submission Breakdown by Platform
+                      </h4>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left font-body-sm">
+                          <thead>
+                            <tr className="border-b border-tertiary-accent/40 text-outline font-label-sm">
+                              <th className="py-3.5 px-4">Platform</th>
+                              <th className="py-3.5 px-4">
+                                Applications Submitted
+                              </th>
+                              <th className="py-3.5 px-4">
+                                Interviews Generated
+                              </th>
+                              <th className="py-3.5 px-4">
+                                Interview Success Rate
+                              </th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody className="divide-y divide-tertiary-accent/25">
+                            {analytics.platform_performance.map((p, idx) => (
+                              <tr
+                                key={idx}
+                                className="hover:bg-surface-bright/30 transition-colors"
+                              >
+                                <td className="py-3.5 px-4 font-semibold text-on-surface">
+                                  {p.platform}
+                                </td>
+                                <td className="py-3.5 px-4 text-on-surface-variant font-mono">
+                                  {p.applied}
+                                </td>
+                                <td className="py-3.5 px-4 text-primary font-mono">
+                                  {p.interviews}
+                                </td>
+                                <td className="py-3.5 px-4 text-primary-container font-mono">
+                                  {p.success_rate}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
                 {/* Agent Applications & Tailored Drafts */}
                 {applications.length > 0 ? (
@@ -487,7 +580,10 @@ export default function Home() {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <h4 className="font-headline-sm text-on-surface flex items-center gap-2.5">
                         <CheckCircle2 className="w-5 h-5 text-primary-container" />
-                        <span>Agent Applications &amp; Tailored Drafts ({applications.length})</span>
+                        <span>
+                          Agent Applications &amp; Tailored Drafts (
+                          {applications.length})
+                        </span>
                       </h4>
                       <span className="font-label-sm text-outline">
                         Latest recorded submissions &amp; cover letter drafts
@@ -508,7 +604,9 @@ export default function Home() {
                             <div className="flex flex-wrap items-start justify-between gap-4">
                               <div className="space-y-1 min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="chip-luxury">{app.platform}</span>
+                                  <span className="chip-luxury">
+                                    {app.platform}
+                                  </span>
                                   <span className="text-xs font-mono text-primary font-semibold">
                                     {app.match_score}% match
                                   </span>
@@ -520,10 +618,15 @@ export default function Home() {
                                   {app.title}
                                 </h5>
                                 <p className="text-xs text-on-surface-variant">
-                                  {app.company} · {app.location} ({app.workplace_type})
+                                  {app.company} · {app.location} (
+                                  {app.workplace_type})
                                   {app.applied_at && (
                                     <span className="text-outline">
-                                      {' '}· {new Date(app.applied_at).toLocaleString()}
+                                      {" "}
+                                      ·{" "}
+                                      {new Date(
+                                        app.applied_at,
+                                      ).toLocaleString()}
                                     </span>
                                   )}
                                 </p>
@@ -549,13 +652,14 @@ export default function Home() {
                               </div>
                             </div>
 
-                            {(app.custom_cover_letter || screeningEntries.length > 0) && (
+                            {(app.custom_cover_letter ||
+                              screeningEntries.length > 0) && (
                               <details className="pt-2 border-t border-tertiary-accent/25 text-xs text-on-surface-variant">
                                 <summary className="cursor-pointer font-medium text-primary hover:text-primary-container select-none">
                                   Inspect AI Proposal / Cover Letter
                                   {screeningEntries.length > 0
                                     ? ` & ${screeningEntries.length} Screening Answers`
-                                    : ''}
+                                    : ""}
                                 </summary>
                                 <div className="mt-3 space-y-3">
                                   {app.custom_cover_letter && (
@@ -570,9 +674,13 @@ export default function Home() {
                                       </div>
                                       {screeningEntries.map(([q, a]) => (
                                         <div key={q}>
-                                          <div className="font-semibold text-on-surface">{q}</div>
+                                          <div className="font-semibold text-on-surface">
+                                            {q}
+                                          </div>
                                           <div className="text-on-surface-variant mt-0.5">
-                                            {typeof a === 'string' ? a : JSON.stringify(a)}
+                                            {typeof a === "string"
+                                              ? a
+                                              : JSON.stringify(a)}
                                           </div>
                                         </div>
                                       ))}
@@ -591,13 +699,17 @@ export default function Home() {
                     <div className="w-12 h-12 rounded-2xl bg-input-base border border-tertiary-accent/60 flex items-center justify-center mx-auto text-primary-container">
                       <Building className="w-5 h-5" />
                     </div>
-                    <h4 className="font-headline-sm text-on-surface">No Application Records Yet</h4>
+                    <h4 className="font-headline-sm text-on-surface">
+                      No Application Records Yet
+                    </h4>
                     <p className="font-body-sm text-on-surface-variant max-w-md mx-auto leading-relaxed">
-                      Once you click Auto-Apply or trigger an autonomous cycle, submitted applications, tailored cover letters, and screening Q&amp;A will appear here.
+                      Once you click Auto-Apply or trigger an autonomous cycle,
+                      submitted applications, tailored cover letters, and
+                      screening Q&amp;A will appear here.
                     </p>
                     <div className="pt-1">
                       <button
-                        onClick={() => handleTabChange('jobs')}
+                        onClick={() => handleTabChange("jobs")}
                         className="btn-primary"
                       >
                         <span>Explore Job Feed</span>
@@ -613,10 +725,13 @@ export default function Home() {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <h4 className="font-headline-sm text-on-surface flex items-center gap-2.5">
                         <Sparkles className="w-5 h-5 text-primary" />
-                        <span>Jobs Found &amp; Ranked by Agent ({jobs.length})</span>
+                        <span>
+                          Jobs Found &amp; Ranked by Agent ({jobs.length})
+                        </span>
                       </h4>
                       <span className="font-label-sm text-outline">
-                        Showing top {Math.min(15, jobs.length)} discovered roles sorted by fit score
+                        Showing top {Math.min(15, jobs.length)} discovered roles
+                        sorted by fit score
                       </span>
                     </div>
 
@@ -633,11 +748,17 @@ export default function Home() {
                         </thead>
                         <tbody className="divide-y divide-tertiary-accent/25">
                           {jobs.slice(0, 15).map((job) => (
-                            <tr key={job.id} className="hover:bg-surface-bright/30 transition-colors">
+                            <tr
+                              key={job.id}
+                              className="hover:bg-surface-bright/30 transition-colors"
+                            >
                               <td className="py-3 px-4 max-w-md">
-                                <div className="font-semibold text-on-surface">{job.title}</div>
+                                <div className="font-semibold text-on-surface">
+                                  {job.title}
+                                </div>
                                 <div className="text-xs text-on-surface-variant">
-                                  {job.company} · {job.location} ({job.workplace_type})
+                                  {job.company} · {job.location} (
+                                  {job.workplace_type})
                                 </div>
                                 {job.match_reason && (
                                   <div className="text-[11px] text-outline mt-0.5 line-clamp-1">
@@ -646,7 +767,9 @@ export default function Home() {
                                 )}
                               </td>
                               <td className="py-3 px-4">
-                                <span className="chip-luxury">{job.platform}</span>
+                                <span className="chip-luxury">
+                                  {job.platform}
+                                </span>
                               </td>
                               <td className="py-3 px-4 font-mono text-primary font-semibold">
                                 {job.match_score}%

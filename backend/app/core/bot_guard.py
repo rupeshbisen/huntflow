@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import math
 import secrets
 import time
 from collections import defaultdict, deque
@@ -34,29 +35,100 @@ DISPOSABLE_EMAIL_DOMAINS = {
 _rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
 
 
+def format_retry_duration(seconds: int) -> str:
+    """Format a retry countdown into concise human-readable text (e.g. '2m 15s' or '45s')."""
+    secs = max(1, int(seconds))
+    if secs < 60:
+        return f"{secs}s"
+    if secs < 3600:
+        mins, rem = divmod(secs, 60)
+        return f"{mins}m" if rem == 0 else f"{mins}m {rem}s"
+    hours, rem = divmod(secs, 3600)
+    mins = rem // 60
+    return f"{hours}h" if mins == 0 else f"{hours}h {mins}m"
+
+
+class RateLimitExceeded(Exception):
+    """Structured HTTP 429 exception carrying exact retry countdown metadata."""
+
+    def __init__(self, retry_after: int, limit: int, window_seconds: int, scope: str = "rate_limit"):
+        self.retry_after = max(1, int(retry_after))
+        self.limit = limit
+        self.window_seconds = window_seconds
+        self.scope = scope
+        self.detail = f"Too many attempts. Please try again in {format_retry_duration(self.retry_after)}."
+        super().__init__(self.detail)
+
+
 def get_client_ip(request: Request) -> str:
     forwarded = request.headers.get("X-Forwarded-For")
     if forwarded:
         return forwarded.split(",")[0].strip()
+    real_ip = request.headers.get("X-Real-IP")
+    if real_ip:
+        return real_ip.strip()
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
 
 
-def check_rate_limit(bucket: str, key: str, limit: int, window_seconds: int) -> None:
-    """Enforce sliding-window rate limit per IP/email key."""
-    now = time.time()
+def _prune_bucket(bucket_key: str, now: float, window_seconds: int) -> Optional[Deque[float]]:
+    q = _rate_buckets.get(bucket_key)
+    if not q:
+        return None
     cutoff = now - window_seconds
-    q = _rate_buckets[f"{bucket}:{key}"]
-    while q and q[0] < cutoff:
+    while q and q[0] <= cutoff:
         q.popleft()
-    if len(q) >= limit:
-        retry_after = max(1, int(q[0] + window_seconds - now))
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Too many attempts. Please try again in {retry_after}s.",
+    if not q:
+        _rate_buckets.pop(bucket_key, None)
+        return None
+    return q
+
+
+def ensure_rate_limit_available(
+    bucket: str,
+    key: str,
+    limit: int,
+    window_seconds: int,
+    scope: str = "",
+) -> None:
+    """Verify bucket has capacity without recording an attempt yet."""
+    now = time.time()
+    bucket_key = f"{bucket}:{key}"
+    q = _prune_bucket(bucket_key, now, window_seconds)
+    if q and len(q) >= limit:
+        retry_after = max(1, math.ceil(q[0] + window_seconds - now))
+        raise RateLimitExceeded(
+            retry_after=retry_after,
+            limit=limit,
+            window_seconds=window_seconds,
+            scope=scope or bucket,
         )
-    q.append(now)
+
+
+def record_rate_limit_hit(bucket: str, key: str, window_seconds: int) -> None:
+    """Record one attempt in the sliding-window rate-limit bucket."""
+    now = time.time()
+    bucket_key = f"{bucket}:{key}"
+    _prune_bucket(bucket_key, now, window_seconds)
+    _rate_buckets[bucket_key].append(now)
+
+
+def reset_rate_limit(bucket: str, key: str) -> None:
+    """Clear a rate-limit bucket after a successful verification or sign-in."""
+    _rate_buckets.pop(f"{bucket}:{key}", None)
+
+
+def check_rate_limit(
+    bucket: str,
+    key: str,
+    limit: int,
+    window_seconds: int,
+    scope: str = "",
+) -> None:
+    """Enforce sliding-window rate limit per IP/email key and record attempt."""
+    ensure_rate_limit_available(bucket, key, limit, window_seconds, scope=scope)
+    record_rate_limit_hit(bucket, key, window_seconds)
 
 
 def is_disposable_email(email: str) -> bool:

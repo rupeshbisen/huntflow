@@ -11,6 +11,7 @@ import {
   RefreshCw,
   KeyRound,
   ArrowLeft,
+  Clock,
 } from "lucide-react";
 import { Logo } from "./Logo";
 import { API, ApiError } from "../services/api";
@@ -18,6 +19,30 @@ import { AuthUser } from "../types";
 
 interface AuthViewProps {
   onAuthenticated: (user: AuthUser) => void;
+}
+
+type AuthMode = "login" | "register" | "verify-otp";
+
+interface RateLimitState {
+  untilMs: number;
+  totalSeconds: number;
+  mode: AuthMode;
+  action: "submit" | "resend";
+  email: string;
+  message: string;
+}
+
+function formatCountdown(totalSeconds: number): string {
+  const secs = Math.max(0, Math.ceil(totalSeconds));
+  if (secs < 60) return `${secs}s`;
+  if (secs < 3600) {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return rem === 0 ? `${mins}m` : `${mins}m ${String(rem).padStart(2, "0")}s`;
+  }
+  const hours = Math.floor(secs / 3600);
+  const mins = Math.floor((secs % 3600) / 60);
+  return mins === 0 ? `${hours}h` : `${hours}h ${mins}m`;
 }
 
 declare global {
@@ -33,19 +58,50 @@ declare global {
 }
 
 export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
-  const [mode, setMode] = useState<"login" | "register" | "verify-otp">("login");
+  const [mode, setMode] = useState<AuthMode>("login");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
+  const [resendUntilMs, setResendUntilMs] = useState<number | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [rateLimit, setRateLimit] = useState<RateLimitState | null>(null);
+  const [rateLimitRemaining, setRateLimitRemaining] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string>("");
   const turnstileContainerRef = useRef<HTMLDivElement>(null);
   const turnstileWidgetRef = useRef<string | undefined>(undefined);
+
+  const startResendCooldown = (seconds: number) => {
+    const secs = Math.max(1, Math.ceil(seconds));
+    setResendUntilMs(Date.now() + secs * 1000);
+    setResendCooldown(secs);
+  };
+
+  const activateRateLimit = (err: ApiError, action: "submit" | "resend", targetMode: AuthMode) => {
+    const retrySeconds = Math.max(1, Math.ceil(err.retryAfter || 60));
+    setRateLimit({
+      untilMs: Date.now() + retrySeconds * 1000,
+      totalSeconds: retrySeconds,
+      mode: targetMode,
+      action,
+      email: email.trim().toLowerCase(),
+      message: err.message,
+    });
+    setRateLimitRemaining(retrySeconds);
+    setError(null);
+  };
+
+  const handleEmailChange = (nextEmail: string) => {
+    setEmail(nextEmail);
+    if (rateLimit && nextEmail.trim().toLowerCase() !== rateLimit.email) {
+      setRateLimit(null);
+      setRateLimitRemaining(0);
+    }
+  };
 
   useEffect(() => {
     let ignore = false;
@@ -95,19 +151,52 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
   }, [turnstileSiteKey, mode]);
 
   useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = window.setInterval(() => {
-      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [resendCooldown]);
+    if (resendUntilMs === null && rateLimit === null) return;
+
+    const syncTimers = () => {
+      const now = Date.now();
+      if (resendUntilMs !== null) {
+        const nextResend = Math.max(0, Math.ceil((resendUntilMs - now) / 1000));
+        setResendCooldown(nextResend);
+        if (nextResend === 0) {
+          setResendUntilMs(null);
+        }
+      }
+      if (rateLimit !== null) {
+        const nextRate = Math.max(0, Math.ceil((rateLimit.untilMs - now) / 1000));
+        setRateLimitRemaining(nextRate);
+        if (nextRate === 0) {
+          setRateLimit(null);
+        }
+      }
+    };
+
+    const timer = window.setInterval(syncTimers, 250);
+    window.addEventListener("focus", syncTimers);
+    document.addEventListener("visibilitychange", syncTimers);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", syncTimers);
+      document.removeEventListener("visibilitychange", syncTimers);
+    };
+  }, [resendUntilMs, rateLimit]);
+
+  const activeRateLimit =
+    rateLimit && rateLimit.mode === mode && rateLimitRemaining > 0 ? rateLimit : null;
+  const submitBlockedByRateLimit = Boolean(activeRateLimit && activeRateLimit.action === "submit");
+  const effectiveResendWait =
+    activeRateLimit && activeRateLimit.action === "resend"
+      ? Math.max(resendCooldown, rateLimitRemaining)
+      : resendCooldown;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitBlockedByRateLimit) return;
+    const currentMode = mode;
     setError(null);
     setLoading(true);
     try {
-      if (mode === "register") {
+      if (currentMode === "register") {
         const res = await API.register({
           email,
           password,
@@ -117,12 +206,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
         setEmail(res.email);
         setOtpCode("");
         setOtpNotice(res.message);
-        setResendCooldown(30);
+        startResendCooldown(res.cooldown_seconds ?? 30);
+        setRateLimit(null);
+        setRateLimitRemaining(0);
         setMode("verify-otp");
         return;
       }
 
-      if (mode === "verify-otp") {
+      if (currentMode === "verify-otp") {
         const res = await API.verifyOtp({ email, otp: otpCode.trim() });
         onAuthenticated(res.user);
         return;
@@ -135,9 +226,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
         setEmail(err.email || email);
         setOtpCode("");
         setOtpNotice(err.message);
-        setResendCooldown(30);
+        startResendCooldown(err.cooldownSeconds ?? 30);
+        setRateLimit(null);
+        setRateLimitRemaining(0);
         setMode("verify-otp");
         setError(null);
+      } else if (err instanceof ApiError && err.status === 429 && err.retryAfter) {
+        activateRateLimit(err, "submit", currentMode);
       } else {
         setError(err instanceof Error ? err.message : "Authentication failed.");
         if (window.turnstile && turnstileWidgetRef.current) {
@@ -151,7 +246,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
   };
 
   const handleResendOtp = async () => {
-    if (resendCooldown > 0) return;
+    if (effectiveResendWait > 0) return;
     setError(null);
     setLoading(true);
     try {
@@ -164,10 +259,18 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
         setOtpNotice(res.message);
       } else {
         setOtpNotice(res.message);
-        setResendCooldown(30);
+        startResendCooldown(res.cooldown_seconds ?? 30);
+        if (rateLimit?.action === "resend") {
+          setRateLimit(null);
+          setRateLimitRemaining(0);
+        }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not resend OTP.");
+      if (err instanceof ApiError && err.status === 429 && err.retryAfter) {
+        activateRateLimit(err, "resend", "verify-otp");
+      } else {
+        setError(err instanceof Error ? err.message : "Could not resend OTP.");
+      }
     } finally {
       setLoading(false);
     }
@@ -301,7 +404,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
                       required
                       autoComplete="email"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => handleEmailChange(e.target.value)}
                       placeholder="you@domain.com"
                       className="w-full input-luxury pl-11"
                     />
@@ -359,40 +462,86 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
               <div ref={turnstileContainerRef} className="pt-1 flex justify-center" />
             )}
 
-            {error && (
-              <div className="p-3 rounded-xl bg-error-container/30 border border-error/40 text-xs text-error">
-                {error}
+            {activeRateLimit ? (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-400/35 text-xs space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-amber-200 font-semibold">
+                    <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+                    <span>Rate Limit Cooldown</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-100 font-mono font-semibold tabular-nums">
+                    {formatCountdown(rateLimitRemaining)}
+                  </span>
+                </div>
+                <p className="text-amber-100/80 leading-relaxed">
+                  Too many attempts. Retry unlocks automatically in{" "}
+                  <strong className="text-amber-100 tabular-nums">
+                    {formatCountdown(rateLimitRemaining)}
+                  </strong>
+                  .
+                </p>
+                <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-300"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, (rateLimitRemaining / activeRateLimit.totalSeconds) * 100),
+                      )}%`,
+                    }}
+                  />
+                </div>
               </div>
+            ) : (
+              error && (
+                <div className="p-3 rounded-xl bg-error-container/30 border border-error/40 text-xs text-error">
+                  {error}
+                </div>
+              )
             )}
 
             <button
               type="submit"
-              disabled={loading || (mode === "verify-otp" && otpCode.length !== 6)}
-              className="btn-primary w-full py-2.5"
+              disabled={
+                loading ||
+                submitBlockedByRateLimit ||
+                (mode === "verify-otp" && otpCode.length !== 6)
+              }
+              className="btn-primary w-full py-2.5 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <ShieldCheck className="w-4 h-4" />
-              <span>
+              {submitBlockedByRateLimit ? (
+                <Clock className="w-4 h-4" />
+              ) : (
+                <ShieldCheck className="w-4 h-4" />
+              )}
+              <span className={submitBlockedByRateLimit ? "tabular-nums" : undefined}>
                 {loading
                   ? "Verifying..."
-                  : mode === "verify-otp"
-                    ? "Verify Code & Enter Workspace"
-                    : mode === "register"
-                      ? "Send Verification Code"
-                      : "Sign In to Workspace"}
+                  : submitBlockedByRateLimit
+                    ? `Try again in ${formatCountdown(rateLimitRemaining)}`
+                    : mode === "verify-otp"
+                      ? "Verify Code & Enter Workspace"
+                      : mode === "register"
+                        ? "Send Verification Code"
+                        : "Sign In to Workspace"}
               </span>
             </button>
 
             {mode === "verify-otp" && (
               <button
                 type="button"
-                disabled={resendCooldown > 0 || loading}
+                disabled={effectiveResendWait > 0 || loading}
                 onClick={() => void handleResendOtp()}
-                className="btn-secondary w-full py-2 text-xs"
+                className="btn-secondary w-full py-2 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>
-                  {resendCooldown > 0
-                    ? `Resend OTP in ${resendCooldown}s`
+                {effectiveResendWait > 0 ? (
+                  <Clock className="w-3.5 h-3.5" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span className="tabular-nums">
+                  {effectiveResendWait > 0
+                    ? `Resend OTP in ${formatCountdown(effectiveResendWait)}`
                     : "Resend 6-Digit Code"}
                 </span>
               </button>

@@ -1,13 +1,22 @@
 "use client";
 
 import React from "react";
-import { CloudLightning, Cpu, Globe2, LogOut, Shield, Sparkles } from "lucide-react";
+import {
+  CloudLightning,
+  Cpu,
+  Globe2,
+  LogOut,
+  Shield,
+  Sparkles,
+} from "lucide-react";
 import { AuthUser, DaemonStatus, LLMConfig } from "../types";
 import { Logo } from "./Logo";
 
 interface NavbarProps {
   activeTab: "jobs" | "profile" | "telemetry" | "analytics" | "admin";
-  setActiveTab: (tab: "jobs" | "profile" | "telemetry" | "analytics" | "admin") => void;
+  setActiveTab: (
+    tab: "jobs" | "profile" | "telemetry" | "analytics" | "admin",
+  ) => void;
   daemonStatus: DaemonStatus | null;
   llmConfig: LLMConfig | null;
   user?: AuthUser | null;
@@ -35,7 +44,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   isHunting,
 }) => {
   const isAdmin = user?.role === "admin";
-  const tabs: Array<{ id: "jobs" | "profile" | "telemetry" | "analytics" | "admin"; label: string }> = [
+  const tabs: Array<{
+    id: "jobs" | "profile" | "telemetry" | "analytics" | "admin";
+    label: string;
+  }> = [
     { id: "jobs", label: "Job Feed" },
     { id: "telemetry", label: "Live Telemetry" },
     { id: "profile", label: "Master Profile" },
@@ -43,11 +55,13 @@ export const Navbar: React.FC<NavbarProps> = ({
     ...(isAdmin ? [{ id: "admin" as const, label: "Admin" }] : []),
   ];
 
-  const daemonActive = Boolean(daemonStatus?.user_daemon_enabled ?? daemonStatus?.is_running);
+  const daemonActive = Boolean(
+    daemonStatus?.user_daemon_enabled ?? daemonStatus?.is_running,
+  );
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#090a0f]/85 backdrop-blur-xl">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-10 min-h-16 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
+      <div className="max-w-340 mx-auto px-4 sm:px-6 lg:px-10 min-h-16 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
         <Logo size="sm" />
 
         <nav
@@ -91,7 +105,9 @@ export const Navbar: React.FC<NavbarProps> = ({
             title="Manage Dynamic Portals, Chrome Extension Token & Profile Sync"
           >
             <Globe2 className="w-3.5 h-3.5 text-primary" />
-            <span>Portals ({connectedCount}/{totalPortalsCount})</span>
+            <span>
+              Portals ({connectedCount}/{totalPortalsCount})
+            </span>
           </button>
 
           <button
@@ -125,7 +141,9 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="btn-primary py-1.5 px-3 text-xs whitespace-nowrap"
             title="Trigger Instant Autonomous Scrape & Apply Cycle"
           >
-            <Sparkles className={`w-3.5 h-3.5 ${isHunting ? "animate-spin" : ""}`} />
+            <Sparkles
+              className={`w-3.5 h-3.5 ${isHunting ? "animate-spin" : ""}`}
+            />
             <span>{isHunting ? "Hunting..." : "Run Hunt"}</span>
           </button>
 

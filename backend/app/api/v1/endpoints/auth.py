@@ -9,10 +9,13 @@ from sqlalchemy.sql import func
 from backend.app.core.auth import get_current_user
 from backend.app.core.bot_guard import (
     check_rate_limit,
+    ensure_rate_limit_available,
     generate_otp_code,
     get_client_ip,
     hash_otp_code,
     is_disposable_email,
+    record_rate_limit_hit,
+    reset_rate_limit,
     verify_otp_hash,
     verify_turnstile_token,
 )
@@ -103,9 +106,9 @@ async def register(
     full_name = str(payload.get("full_name") or "").strip()
     turnstile_token: Optional[str] = payload.get("turnstile_token")
 
-    check_rate_limit("register_ip", client_ip, limit=8, window_seconds=900)
+    check_rate_limit("register_ip", client_ip, limit=15, window_seconds=180, scope="ip")
     if email:
-        check_rate_limit("register_email", email, limit=4, window_seconds=900)
+        check_rate_limit("register_email", email, limit=5, window_seconds=180, scope="email")
 
     await verify_turnstile_token(turnstile_token, client_ip)
 
@@ -199,6 +202,7 @@ async def register(
         "requires_verification": True,
         "email": user.email,
         "otp_channel": channel,
+        "cooldown_seconds": 30,
         "message": msg,
     }
 
@@ -213,15 +217,22 @@ async def verify_otp(
     email = str(payload.get("email") or "").strip().lower()
     otp_code = str(payload.get("otp") or "").strip()
 
-    check_rate_limit("verify_ip", client_ip, limit=15, window_seconds=900)
+    ensure_rate_limit_available("verify_ip", client_ip, limit=25, window_seconds=180, scope="ip")
     if email:
-        check_rate_limit("verify_email", email, limit=10, window_seconds=900)
+        ensure_rate_limit_available("verify_email", email, limit=6, window_seconds=180, scope="email")
+
+    def _penalize_verify_failure() -> None:
+        record_rate_limit_hit("verify_ip", client_ip, window_seconds=180)
+        if email:
+            record_rate_limit_hit("verify_email", email, window_seconds=180)
 
     if not email or len(otp_code) != 6 or not otp_code.isdigit():
+        _penalize_verify_failure()
         raise HTTPException(status_code=400, detail="Enter a valid email and 6-digit numeric OTP.")
 
     user = (await db.execute(select(User).filter(User.email == email))).scalars().first()
     if not user:
+        _penalize_verify_failure()
         raise HTTPException(status_code=404, detail="Account not found.")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Account is disabled.")
@@ -240,18 +251,22 @@ async def verify_otp(
     ).scalars().first()
 
     if not otp_row:
+        _penalize_verify_failure()
         raise HTTPException(status_code=400, detail="No active OTP found. Request a new code.")
 
     now = datetime.datetime.now(datetime.timezone.utc)
     if otp_row.expires_at < now:
+        _penalize_verify_failure()
         raise HTTPException(status_code=400, detail="OTP has expired. Request a new code.")
 
     if otp_row.attempts >= otp_row.max_attempts:
+        _penalize_verify_failure()
         raise HTTPException(status_code=429, detail="Maximum OTP attempts exceeded. Request a new code.")
 
     if not verify_otp_hash(email, otp_code, otp_row.otp_hash):
         otp_row.attempts += 1
         await db.commit()
+        _penalize_verify_failure()
         remaining = max(0, otp_row.max_attempts - otp_row.attempts)
         raise HTTPException(
             status_code=400,
@@ -264,6 +279,10 @@ async def verify_otp(
         user.extension_token = generate_extension_token()
     await db.commit()
     await db.refresh(user)
+
+    reset_rate_limit("verify_email", email)
+    reset_rate_limit("register_email", email)
+    reset_rate_limit("resend_email", email)
 
     entitlements = await resolve_user_entitlements(db, user)
     token = create_access_token(user_id=user.id, email=user.email, role=user.role)
@@ -284,9 +303,9 @@ async def resend_otp(
     email = str(payload.get("email") or "").strip().lower()
     turnstile_token: Optional[str] = payload.get("turnstile_token")
 
-    check_rate_limit("resend_ip", client_ip, limit=6, window_seconds=900)
+    check_rate_limit("resend_ip", client_ip, limit=10, window_seconds=120, scope="ip")
     if email:
-        check_rate_limit("resend_email", email, limit=3, window_seconds=900)
+        check_rate_limit("resend_email", email, limit=3, window_seconds=120, scope="email")
 
     await verify_turnstile_token(turnstile_token, client_ip)
 
@@ -312,6 +331,7 @@ async def resend_otp(
     return {
         "success": True,
         "otp_channel": channel,
+        "cooldown_seconds": 30,
         "message": (
             f"Sent a fresh 6-digit OTP to {email} via Resend."
             if channel == "resend"
@@ -330,18 +350,22 @@ async def login(
     email = str(payload.get("email") or "").strip().lower()
     password = str(payload.get("password") or "")
 
-    check_rate_limit("login_ip", client_ip, limit=20, window_seconds=900)
+    ensure_rate_limit_available("login_ip", client_ip, limit=30, window_seconds=180, scope="ip")
     if email:
-        check_rate_limit("login_email", email, limit=10, window_seconds=900)
+        ensure_rate_limit_available("login_email", email, limit=6, window_seconds=180, scope="email")
 
     res = await db.execute(select(User).filter(User.email == email))
     user = res.scalars().first()
     if not user or not verify_password(password, user.password_hash):
+        record_rate_limit_hit("login_ip", client_ip, window_seconds=180)
+        if email:
+            record_rate_limit_hit("login_email", email, window_seconds=180)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled.")
 
     if not user.email_verified:
+        check_rate_limit("resend_email", email, limit=3, window_seconds=120, scope="email")
         prof = (
             await db.execute(select(CandidateProfile).filter(CandidateProfile.user_id == user.id))
         ).scalars().first()
@@ -359,8 +383,11 @@ async def login(
                 "requires_verification": True,
                 "email": user.email,
                 "otp_channel": channel,
+                "cooldown_seconds": 30,
             },
         )
+
+    reset_rate_limit("login_email", email)
 
     if not user.extension_token:
         user.extension_token = generate_extension_token()

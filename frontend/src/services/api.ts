@@ -40,18 +40,56 @@ export class ApiError extends Error {
   requiresVerification?: boolean;
   email?: string;
   otpChannel?: string;
+  cooldownSeconds?: number;
+  retryAfter?: number;
+  errorCode?: string;
 
   constructor(
     message: string,
     status: number,
-    extra?: { requiresVerification?: boolean; email?: string; otpChannel?: string },
+    extra?: {
+      requiresVerification?: boolean;
+      email?: string;
+      otpChannel?: string;
+      cooldownSeconds?: number;
+      retryAfter?: number;
+      errorCode?: string;
+    },
   ) {
     super(message);
     this.status = status;
     this.requiresVerification = extra?.requiresVerification;
     this.email = extra?.email;
     this.otpChannel = extra?.otpChannel;
+    this.cooldownSeconds = extra?.cooldownSeconds;
+    this.retryAfter = extra?.retryAfter;
+    this.errorCode = extra?.errorCode;
   }
+}
+
+function parseRetryAfter(detail: string, jsonValue?: unknown, headerValue?: string | null): number | undefined {
+  if (typeof jsonValue === 'number' && Number.isFinite(jsonValue) && jsonValue > 0) {
+    return Math.ceil(jsonValue);
+  }
+  if (headerValue) {
+    const parsed = Number.parseInt(headerValue, 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  const minSecMatch = detail.match(/(\d+)m\s+(\d+)s/i);
+  if (minSecMatch) {
+    return Number.parseInt(minSecMatch[1], 10) * 60 + Number.parseInt(minSecMatch[2], 10);
+  }
+  const minOnlyMatch = detail.match(/\bin\s+(\d+)m\b/i);
+  if (minOnlyMatch) {
+    return Number.parseInt(minOnlyMatch[1], 10) * 60;
+  }
+  const secOnlyMatch = detail.match(/(\d+)s/i);
+  if (secOnlyMatch) {
+    return Number.parseInt(secOnlyMatch[1], 10);
+  }
+  return undefined;
 }
 
 async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
@@ -71,7 +109,17 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
   if (!res.ok) {
     let errorDetail = `Request failed with status ${res.status}`;
-    let extra: { requiresVerification?: boolean; email?: string; otpChannel?: string } | undefined;
+    let extra:
+      | {
+          requiresVerification?: boolean;
+          email?: string;
+          otpChannel?: string;
+          cooldownSeconds?: number;
+          retryAfter?: number;
+          errorCode?: string;
+        }
+      | undefined;
+    const retryAfterHeader = res.headers.get('Retry-After');
     try {
       const errJson = await res.json();
       errorDetail = errJson.detail || errJson.message || errorDetail;
@@ -79,9 +127,19 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
         requiresVerification: Boolean(errJson.requires_verification),
         email: errJson.email,
         otpChannel: errJson.otp_channel,
+        cooldownSeconds: typeof errJson.cooldown_seconds === 'number' ? errJson.cooldown_seconds : undefined,
+        retryAfter:
+          res.status === 429
+            ? parseRetryAfter(errorDetail, errJson.retry_after, retryAfterHeader)
+            : undefined,
+        errorCode: errJson.error_code,
       };
     } catch {
-      // Ignore parse errors
+      if (res.status === 429) {
+        extra = {
+          retryAfter: parseRetryAfter(errorDetail, undefined, retryAfterHeader),
+        };
+      }
     }
     if (res.status === 401 && !endpoint.startsWith('/v1/auth/')) {
       setAuthToken(null);
@@ -107,7 +165,13 @@ export const API = {
     ),
 
   register: (payload: { email: string; password: string; full_name?: string; turnstile_token?: string }) =>
-    post<{ requires_verification: boolean; email: string; otp_channel: string; message: string }>(
+    post<{
+      requires_verification: boolean;
+      email: string;
+      otp_channel: string;
+      cooldown_seconds?: number;
+      message: string;
+    }>(
       '/v1/auth/register',
       payload,
     ),
@@ -122,7 +186,13 @@ export const API = {
   },
 
   resendOtp: (payload: { email: string; turnstile_token?: string }) =>
-    post<{ success: boolean; already_verified?: boolean; otp_channel?: string; message: string }>(
+    post<{
+      success: boolean;
+      already_verified?: boolean;
+      otp_channel?: string;
+      cooldown_seconds?: number;
+      message: string;
+    }>(
       '/v1/auth/resend-otp',
       payload,
     ),

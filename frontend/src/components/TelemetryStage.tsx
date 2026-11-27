@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useEffect, useState, useRef } from "react";
-import { Terminal, Play, ExternalLink, Sparkles, CheckCircle2, AlertCircle } from "lucide-react";
+import {
+  Terminal,
+  Play,
+  ExternalLink,
+  Sparkles,
+  CheckCircle2,
+  AlertCircle,
+} from "lucide-react";
 import { getAuthToken } from "../services/api";
 import {
   TelemetryLog,
@@ -112,7 +119,7 @@ export const TelemetryStage: React.FC<TelemetryStageProps> = ({
       </div>
 
       {/* Terminal View - Roasted Void Substrate */}
-      <div className="bg-surface-container-lowest border border-tertiary-accent/50 rounded-[2rem] p-6 shadow-2xl h-135 flex flex-col justify-between">
+      <div className="bg-surface-container-lowest border border-tertiary-accent/50 rounded-4xl p-6 shadow-2xl h-135 flex flex-col justify-between">
         <div className="overflow-y-auto terminal-scroll space-y-2.5 pr-2">
           {logs.map((log, index) => (
             <div
@@ -316,7 +323,9 @@ export const TelemetryStage: React.FC<TelemetryStageProps> = ({
             {queuedJobs.length > 0 ? (
               <>
                 <h4 className="font-label-sm text-outline uppercase tracking-wider">
-                  No new cycle in this session yet — Top Matched Jobs Currently in Agent Queue ({Math.min(8, queuedJobs.length)} of {queuedJobs.length})
+                  No new cycle in this session yet — Top Matched Jobs Currently
+                  in Agent Queue ({Math.min(8, queuedJobs.length)} of{" "}
+                  {queuedJobs.length})
                 </h4>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left font-body-sm">
