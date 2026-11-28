@@ -21,7 +21,7 @@ interface AuthViewProps {
   onAuthenticated: (user: AuthUser) => void;
 }
 
-type AuthMode = "login" | "register" | "verify-otp";
+type AuthMode = "login" | "register" | "verify-otp" | "forgot-password" | "reset-password";
 
 interface RateLimitState {
   untilMs: number;
@@ -62,6 +62,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
   const [resendUntilMs, setResendUntilMs] = useState<number | null>(null);
@@ -209,12 +211,45 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
         startResendCooldown(res.cooldown_seconds ?? 30);
         setRateLimit(null);
         setRateLimitRemaining(0);
+        setTurnstileToken("");
         setMode("verify-otp");
         return;
       }
 
       if (currentMode === "verify-otp") {
         const res = await API.verifyOtp({ email, otp: otpCode.trim() });
+        onAuthenticated(res.user);
+        return;
+      }
+
+      if (currentMode === "forgot-password") {
+        const res = await API.forgotPassword({
+          email,
+          turnstile_token: turnstileToken || undefined,
+        });
+        setEmail(res.email);
+        setOtpCode("");
+        setNewPassword("");
+        setConfirmPassword("");
+        setOtpNotice(res.message);
+        startResendCooldown(res.cooldown_seconds ?? 30);
+        setRateLimit(null);
+        setRateLimitRemaining(0);
+        setTurnstileToken("");
+        setMode("reset-password");
+        return;
+      }
+
+      if (currentMode === "reset-password") {
+        if (newPassword !== confirmPassword) {
+          setError("New passwords do not match.");
+          return;
+        }
+        const res = await API.resetPassword({
+          email,
+          otp: otpCode.trim(),
+          new_password: newPassword,
+        });
         onAuthenticated(res.user);
         return;
       }
@@ -247,9 +282,24 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
 
   const handleResendOtp = async () => {
     if (effectiveResendWait > 0) return;
+    const currentMode = mode;
     setError(null);
     setLoading(true);
     try {
+      if (currentMode === "reset-password") {
+        const res = await API.forgotPassword({
+          email,
+          turnstile_token: turnstileToken || undefined,
+        });
+        setOtpNotice(res.message);
+        startResendCooldown(res.cooldown_seconds ?? 30);
+        if (rateLimit?.action === "resend") {
+          setRateLimit(null);
+          setRateLimitRemaining(0);
+        }
+        return;
+      }
+
       const res = await API.resendOtp({
         email,
         turnstile_token: turnstileToken || undefined,
@@ -267,7 +317,11 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 429 && err.retryAfter) {
-        activateRateLimit(err, "resend", "verify-otp");
+        activateRateLimit(
+          err,
+          "resend",
+          currentMode === "reset-password" ? "reset-password" : "verify-otp",
+        );
       } else {
         setError(err instanceof Error ? err.message : "Could not resend OTP.");
       }
@@ -317,7 +371,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
 
         {/* Right: Sign In / Create Account / Verify OTP Card */}
         <div className="card-luxury p-8 flex flex-col justify-center space-y-6">
-          {mode !== "verify-otp" ? (
+          {mode === "login" || mode === "register" ? (
             <div className="flex items-center gap-1 bg-surface-container-low p-1 rounded-xl border border-white/10">
               <button
                 type="button"
@@ -354,12 +408,18 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-primary" />
-                <span className="font-headline-sm text-on-surface">Verify Email OTP</span>
+                <span className="font-headline-sm text-on-surface">
+                  {mode === "forgot-password"
+                    ? "Recover Account"
+                    : mode === "reset-password"
+                      ? "Reset Password"
+                      : "Verify Email OTP"}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  setMode("login");
+                  setMode(mode === "reset-password" ? "forgot-password" : "login");
                   setError(null);
                 }}
                 className="text-xs text-outline hover:text-on-surface inline-flex items-center gap-1 cursor-pointer"
@@ -391,8 +451,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
               </div>
             )}
 
-            {mode !== "verify-otp" ? (
+            {mode === "login" || mode === "register" || mode === "forgot-password" ? (
               <>
+                {mode === "forgot-password" && (
+                  <p className="text-xs text-on-surface-variant leading-relaxed">
+                    Enter your account email and we will send a 6-digit security code via Resend so you can set a new password.
+                  </p>
+                )}
+
                 <div>
                   <label className="text-xs font-medium text-outline block mb-1.5">
                     Work Email
@@ -411,24 +477,41 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
                   </div>
                 </div>
 
-                <div>
-                  <label className="text-xs font-medium text-outline block mb-1.5">
-                    Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      autoComplete={mode === "register" ? "new-password" : "current-password"}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimum 6 characters"
-                      className="w-full input-luxury pl-11"
-                    />
+                {(mode === "login" || mode === "register") && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-medium text-outline">
+                        Password
+                      </label>
+                      {mode === "login" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMode("forgot-password");
+                            setError(null);
+                            setOtpNotice(null);
+                          }}
+                          className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        autoComplete={mode === "register" ? "new-password" : "current-password"}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Minimum 6 characters"
+                        className="w-full input-luxury pl-11"
+                      />
+                    </div>
                   </div>
-                </div>
+                )}
               </>
             ) : (
               <>
@@ -440,7 +523,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
 
                 <div>
                   <label className="text-xs font-medium text-outline block mb-1.5">
-                    6-Digit Verification Code for <strong className="text-on-surface">{email}</strong>
+                    {mode === "reset-password" ? "6-Digit Reset Code" : "6-Digit Verification Code"} for{" "}
+                    <strong className="text-on-surface">{email}</strong>
                   </label>
                   <input
                     type="text"
@@ -455,6 +539,48 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
                     className="w-full input-luxury text-center font-mono text-2xl tracking-[0.45em] py-3"
                   />
                 </div>
+
+                {mode === "reset-password" && (
+                  <>
+                    <div>
+                      <label className="text-xs font-medium text-outline block mb-1.5">
+                        New Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="Minimum 6 characters"
+                          className="w-full input-luxury pl-11"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-medium text-outline block mb-1.5">
+                        Confirm New Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="Re-enter new password"
+                          className="w-full input-luxury pl-11"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
               </>
             )}
 
@@ -505,7 +631,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
               disabled={
                 loading ||
                 submitBlockedByRateLimit ||
-                (mode === "verify-otp" && otpCode.length !== 6)
+                ((mode === "verify-otp" || mode === "reset-password") && otpCode.length !== 6)
               }
               className="btn-primary w-full py-2.5 disabled:opacity-60 disabled:cursor-not-allowed"
             >
@@ -516,18 +642,24 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
               )}
               <span className={submitBlockedByRateLimit ? "tabular-nums" : undefined}>
                 {loading
-                  ? "Verifying..."
+                  ? mode === "register" || mode === "forgot-password"
+                    ? "Sending..."
+                    : "Verifying..."
                   : submitBlockedByRateLimit
                     ? `Try again in ${formatCountdown(rateLimitRemaining)}`
                     : mode === "verify-otp"
                       ? "Verify Code & Enter Workspace"
                       : mode === "register"
                         ? "Send Verification Code"
-                        : "Sign In to Workspace"}
+                        : mode === "forgot-password"
+                          ? "Send Recovery Code"
+                          : mode === "reset-password"
+                            ? "Reset Password & Sign In"
+                            : "Sign In to Workspace"}
               </span>
             </button>
 
-            {mode === "verify-otp" && (
+            {(mode === "verify-otp" || mode === "reset-password") && (
               <button
                 type="button"
                 disabled={effectiveResendWait > 0 || loading}
@@ -542,7 +674,9 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
                 <span className="tabular-nums">
                   {effectiveResendWait > 0
                     ? `Resend OTP in ${formatCountdown(effectiveResendWait)}`
-                    : "Resend 6-Digit Code"}
+                    : mode === "reset-password"
+                      ? "Resend Reset Code"
+                      : "Resend 6-Digit Code"}
                 </span>
               </button>
             )}

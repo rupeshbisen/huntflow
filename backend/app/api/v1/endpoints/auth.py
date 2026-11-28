@@ -80,7 +80,7 @@ async def _issue_and_send_otp(
     db.add(otp_record)
     await db.commit()
 
-    delivery = await send_otp_email(email=user.email, otp_code=otp_code, full_name=full_name)
+    delivery = await send_otp_email(email=user.email, otp_code=otp_code, full_name=full_name, purpose=purpose)
     return delivery
 
 
@@ -393,6 +393,143 @@ async def login(
         user.extension_token = generate_extension_token()
         await db.commit()
         await db.refresh(user)
+
+    entitlements = await resolve_user_entitlements(db, user)
+    token = create_access_token(user_id=user.id, email=user.email, role=user.role)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": _serialize_user(user, entitlements),
+    }
+
+
+@router.post("/forgot-password")
+async def forgot_password(
+    payload: Dict[str, Any],
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Send a 6-digit password-reset OTP to the user's email without leaking account existence."""
+    client_ip = get_client_ip(request)
+    email = str(payload.get("email") or "").strip().lower()
+    turnstile_token: Optional[str] = payload.get("turnstile_token")
+
+    check_rate_limit("forgot_ip", client_ip, limit=10, window_seconds=180, scope="ip")
+    if email:
+        check_rate_limit("forgot_email", email, limit=3, window_seconds=120, scope="email")
+
+    await verify_turnstile_token(turnstile_token, client_ip)
+
+    if not email or "@" not in email or "." not in email.split("@", 1)[1]:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Valid email address is required.")
+
+    user = (await db.execute(select(User).filter(User.email == email))).scalars().first()
+    channel = "resend" if (settings.RESEND_API_KEY or "").strip() else "dev_console"
+    if user and user.is_active:
+        prof = (
+            await db.execute(select(CandidateProfile).filter(CandidateProfile.user_id == user.id))
+        ).scalars().first()
+        delivery = await _issue_and_send_otp(
+            db,
+            user,
+            purpose="password_reset",
+            full_name=prof.full_name if prof else "",
+        )
+        channel = delivery.get("channel", channel)
+
+    msg = (
+        f"If an account exists for {email}, we sent a 6-digit password reset code via Resend."
+        if channel == "resend"
+        else f"If an account exists for {email}, check backend logs in dev mode (no RESEND_API_KEY configured) for the 6-digit reset OTP."
+    )
+    return {
+        "success": True,
+        "email": email,
+        "otp_channel": channel,
+        "cooldown_seconds": 30,
+        "message": msg,
+    }
+
+
+@router.post("/reset-password")
+async def reset_password(
+    payload: Dict[str, Any],
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Verify the 6-digit reset OTP, set a new password, and issue a fresh JWT session."""
+    client_ip = get_client_ip(request)
+    email = str(payload.get("email") or "").strip().lower()
+    otp_code = str(payload.get("otp") or "").strip()
+    new_password = str(payload.get("new_password") or "")
+
+    ensure_rate_limit_available("reset_ip", client_ip, limit=25, window_seconds=180, scope="ip")
+    if email:
+        ensure_rate_limit_available("reset_email", email, limit=6, window_seconds=180, scope="email")
+
+    def _penalize_reset_failure() -> None:
+        record_rate_limit_hit("reset_ip", client_ip, window_seconds=180)
+        if email:
+            record_rate_limit_hit("reset_email", email, window_seconds=180)
+
+    if len(new_password) < 6:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password must be at least 6 characters.")
+
+    if not email or len(otp_code) != 6 or not otp_code.isdigit():
+        _penalize_reset_failure()
+        raise HTTPException(status_code=400, detail="Enter a valid email and 6-digit numeric reset code.")
+
+    user = (await db.execute(select(User).filter(User.email == email))).scalars().first()
+    if not user or not user.is_active:
+        _penalize_reset_failure()
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset code.")
+
+    otp_row = (
+        await db.execute(
+            select(OtpVerification)
+            .filter(
+                OtpVerification.user_id == user.id,
+                OtpVerification.purpose == "password_reset",
+                OtpVerification.consumed_at.is_(None),
+            )
+            .order_by(OtpVerification.created_at.desc())
+            .limit(1)
+        )
+    ).scalars().first()
+
+    if not otp_row:
+        _penalize_reset_failure()
+        raise HTTPException(status_code=400, detail="No active password reset code found. Request a new code.")
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if otp_row.expires_at < now:
+        _penalize_reset_failure()
+        raise HTTPException(status_code=400, detail="Reset code has expired. Request a new code.")
+
+    if otp_row.attempts >= otp_row.max_attempts:
+        _penalize_reset_failure()
+        raise HTTPException(status_code=429, detail="Maximum reset attempts exceeded. Request a new code.")
+
+    if not verify_otp_hash(email, otp_code, otp_row.otp_hash):
+        otp_row.attempts += 1
+        await db.commit()
+        _penalize_reset_failure()
+        remaining = max(0, otp_row.max_attempts - otp_row.attempts)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid reset code. {remaining} attempt(s) remaining.",
+        )
+
+    otp_row.consumed_at = now
+    user.password_hash = hash_password(new_password)
+    user.email_verified = True
+    if not user.extension_token:
+        user.extension_token = generate_extension_token()
+    await db.commit()
+    await db.refresh(user)
+
+    for bucket in ("reset_email", "forgot_email", "login_email", "verify_email", "register_email", "resend_email"):
+        reset_rate_limit(bucket, email)
 
     entitlements = await resolve_user_entitlements(db, user)
     token = create_access_token(user_id=user.id, email=user.email, role=user.role)

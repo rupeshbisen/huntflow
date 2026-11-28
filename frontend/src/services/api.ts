@@ -206,6 +206,24 @@ export const API = {
     return res;
   },
 
+  forgotPassword: (payload: { email: string; turnstile_token?: string }) =>
+    post<{
+      success: boolean;
+      email: string;
+      otp_channel: string;
+      cooldown_seconds?: number;
+      message: string;
+    }>('/v1/auth/forgot-password', payload),
+
+  resetPassword: async (payload: { email: string; otp: string; new_password: string }) => {
+    const res = await post<{ access_token: string; token_type: string; user: AuthUser }>(
+      '/v1/auth/reset-password',
+      payload,
+    );
+    setAuthToken(res.access_token);
+    return res;
+  },
+
   logout: () => {
     setAuthToken(null);
   },
