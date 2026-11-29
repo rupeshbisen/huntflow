@@ -473,7 +473,12 @@
     border: 1px solid rgba(255, 255, 255, 0.1);
     color: var(--on-surface);
     border-radius: 0.75rem;
-    padding: 0.6rem 1rem;
+    /* Use padding shorthand only for top/bottom; left is controlled per-instance
+       via Tailwind pl-* utilities so icons never overlap placeholder text */
+    padding-top: 0.6rem;
+    padding-bottom: 0.6rem;
+    padding-right: 1rem;
+    padding-left: 1rem; /* overridden by pl-10/pl-11 when an icon is present */
     font-size: 13.5px;
     font-family: var(--font-sans);
     transition: all 0.15s ease;
@@ -488,13 +493,29 @@
   .input-luxury-pill::placeholder {
     color: var(--outline);
   }
+  /* Suppress browser autofill background so it cannot obscure the icon */
+  .input-luxury:-webkit-autofill,
+  .input-luxury:-webkit-autofill:hover,
+  .input-luxury:-webkit-autofill:focus,
+  .input-luxury-pill:-webkit-autofill,
+  .input-luxury-pill:-webkit-autofill:hover,
+  .input-luxury-pill:-webkit-autofill:focus {
+    -webkit-box-shadow: 0 0 0 1000px var(--input-base) inset !important;
+    box-shadow: 0 0 0 1000px var(--input-base) inset !important;
+    -webkit-text-fill-color: var(--on-surface) !important;
+    caret-color: var(--on-surface);
+    transition: background-color 9999s ease-in-out 0s;
+  }
 
   .input-luxury-rounded {
     background-color: var(--input-base);
     border: 1px solid rgba(255, 255, 255, 0.1);
     color: var(--on-surface);
     border-radius: 0.75rem;
-    padding: 0.65rem 1rem;
+    padding-top: 0.65rem;
+    padding-bottom: 0.65rem;
+    padding-right: 1rem;
+    padding-left: 1rem; /* overridden by pl-* when an icon is present */
     font-size: 13.5px;
     font-family: var(--font-sans);
     transition: all 0.15s ease;
@@ -506,6 +527,15 @@
   }
   .input-luxury-rounded::placeholder {
     color: var(--outline);
+  }
+  .input-luxury-rounded:-webkit-autofill,
+  .input-luxury-rounded:-webkit-autofill:hover,
+  .input-luxury-rounded:-webkit-autofill:focus {
+    -webkit-box-shadow: 0 0 0 1000px var(--input-base) inset !important;
+    box-shadow: 0 0 0 1000px var(--input-base) inset !important;
+    -webkit-text-fill-color: var(--on-surface) !important;
+    caret-color: var(--on-surface);
+    transition: background-color 9999s ease-in-out 0s;
   }
 
   /* ============================================================

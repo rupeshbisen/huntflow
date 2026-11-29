@@ -1,6 +1,7 @@
 import datetime
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -57,7 +58,25 @@ async def list_jobs(
     )
 
     if platform and platform != "All":
-        base_query = base_query.filter(JobListing.platform.ilike(f"%{platform}%"))
+        plat_norm = platform.strip().lower()
+        portal_match = next(
+            (
+                p
+                for p in entitlements.get("portals", [])
+                if p["platform_key"].lower() == plat_norm or p["name"].lower() == plat_norm
+            ),
+            None,
+        )
+        if portal_match:
+            base_query = base_query.filter(
+                or_(
+                    JobListing.portal_id == portal_match["portal_id"],
+                    JobListing.platform.ilike(f"%{portal_match['name']}%"),
+                    JobListing.platform.ilike(f"%{portal_match['platform_key']}%"),
+                )
+            )
+        else:
+            base_query = base_query.filter(JobListing.platform.ilike(f"%{platform}%"))
     if workplace_type and workplace_type != "All":
         base_query = base_query.filter(JobListing.workplace_type == workplace_type)
     if min_score > 0:
@@ -100,6 +119,10 @@ async def trigger_scraper(
     entitlements = await resolve_user_entitlements(db, current_user)
     allowed_scrape = get_allowed_scrape_portals(entitlements)
     allowed_set = {p.lower() for p in allowed_scrape}
+    name_or_key_to_portal = {}
+    for p in entitlements.get("portals", []):
+        name_or_key_to_portal[p["platform_key"].lower()] = p
+        name_or_key_to_portal[p["name"].lower()] = p
 
     keyword = params.get("keyword")
     platform = params.get("platform")
@@ -108,9 +131,28 @@ async def trigger_scraper(
         platforms = [platform]
 
     if platforms:
-        requested = [str(p).lower().strip() for p in platforms if p]
+        requested = []
+        for raw_p in platforms:
+            if not raw_p:
+                continue
+            token = str(raw_p).lower().strip()
+            p_meta = name_or_key_to_portal.get(token)
+            requested.append(p_meta["platform_key"].lower() if p_meta else token)
+
         disallowed = [p for p in requested if p not in allowed_set]
         if disallowed:
+            disconnected = [
+                p
+                for p in disallowed
+                if name_or_key_to_portal.get(p, {}).get("has_access")
+                and name_or_key_to_portal.get(p, {}).get("auth_type") != "public_ats"
+                and not name_or_key_to_portal.get(p, {}).get("is_connected")
+            ]
+            if disconnected:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Connect {', '.join(disconnected)} in Portals first to discover jobs from it.",
+                )
             raise HTTPException(
                 status_code=403,
                 detail=f"Portal(s) {', '.join(disallowed)} are not unlocked for scraping on your current plan/flags.",

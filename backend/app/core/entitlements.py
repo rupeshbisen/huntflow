@@ -2,7 +2,9 @@ import datetime
 from typing import Any, Dict, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy.sql import func
 
+from backend.app.models.job import JobListing
 from backend.app.models.saas import (
     FeatureFlag,
     PlanPortalAccess,
@@ -10,6 +12,7 @@ from backend.app.models.saas import (
     SubscriptionPlan,
     User,
     UserFeatureOverride,
+    UserJobMatch,
     UserPlatformConnection,
 )
 
@@ -72,6 +75,23 @@ async def resolve_user_entitlements(db: AsyncSession, user: User) -> Dict[str, A
     )
     conn_map: Dict[str, UserPlatformConnection] = {c.portal_id: c for c in conn_res.scalars().all()}
 
+    # Count per-portal Master Profile matched jobs for this user
+    counts_by_portal_id: Dict[str, int] = {}
+    counts_by_platform_lower: Dict[str, int] = {}
+    match_count_rows = (
+        await db.execute(
+            select(JobListing.portal_id, func.lower(JobListing.platform), func.count(UserJobMatch.id))
+            .join(UserJobMatch, UserJobMatch.job_id == JobListing.id)
+            .filter(UserJobMatch.user_id == user.id)
+            .group_by(JobListing.portal_id, func.lower(JobListing.platform))
+        )
+    ).all()
+    for pid_val, plat_lower, cnt in match_count_rows:
+        if pid_val:
+            counts_by_portal_id[pid_val] = counts_by_portal_id.get(pid_val, 0) + int(cnt)
+        if plat_lower:
+            counts_by_platform_lower[plat_lower] = counts_by_platform_lower.get(plat_lower, 0) + int(cnt)
+
     portal_items: List[Dict[str, Any]] = []
     for p in portals:
         flag_key = p.feature_flag_key
@@ -117,6 +137,13 @@ async def resolve_user_entitlements(db: AsyncSession, user: User) -> Dict[str, A
             and (acc.can_sync_profile if acc is not None else (bool(plan and plan.portal_sync_enabled) and tier_level >= p.min_tier_level))
         )
 
+        portal_match_count = (
+            counts_by_portal_id.get(p.id)
+            or counts_by_platform_lower.get(p.platform_key.lower())
+            or counts_by_platform_lower.get(p.name.lower())
+            or 0
+        )
+
         portal_items.append({
             "id": conn.id if conn else p.id,
             "portal_id": p.id,
@@ -138,6 +165,7 @@ async def resolve_user_entitlements(db: AsyncSession, user: User) -> Dict[str, A
             "supports_auto_apply": p.supports_auto_apply,
             "supports_profile_sync": p.supports_profile_sync,
             "is_connected": is_connected,
+            "matched_jobs_count": portal_match_count,
             "profile_sync_status": (
                 "24/7 Cloud Ready"
                 if (is_public and has_access)
@@ -176,5 +204,7 @@ def get_allowed_scrape_portals(entitlements: Dict[str, Any]) -> List[str]:
     return [
         p["platform_key"]
         for p in entitlements.get("portals", [])
-        if p.get("has_access") and p.get("can_scrape")
+        if p.get("has_access")
+        and p.get("can_scrape")
+        and (p.get("auth_type") == "public_ats" or p.get("is_connected"))
     ]

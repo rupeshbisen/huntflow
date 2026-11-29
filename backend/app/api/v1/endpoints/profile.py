@@ -1,11 +1,13 @@
 import datetime
 from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from backend.app.agents.embedding_engine import embedding_engine
 from backend.app.agents.ranking_agent import ranking_agent
+from backend.app.automation.job_ingestor import job_ingestor
 from backend.app.automation.portal_sync_engine import sync_master_profile_to_portals
 from backend.app.automation.session_store import session_store
 from backend.app.core.auth import get_current_user
@@ -223,12 +225,112 @@ async def connect_platform(
         )
 
     await db.commit()
+
+    # Immediately discover & rank jobs from the newly connected portal against Master Profile
+    new_jobs_matched = 0
+    discovery_status = "empty"
+    discovery_message = ""
+    skip_scrape = bool(payload.get("skip_scrape", False))
+    discovered_tab_jobs = payload.get("discovered_jobs")
+
+    if isinstance(discovered_tab_jobs, list) and discovered_tab_jobs:
+        tab_stats = await job_ingestor.ingest_external_tab_jobs(
+            db=db,
+            user_id=current_user.id,
+            platform_key=platform_key,
+            portal_name=portal.name,
+            portal_id=portal.id,
+            discovered_jobs=discovered_tab_jobs,
+            discovered_via="extension_tab",
+        )
+        new_jobs_matched += int(tab_stats.get("new_jobs_ingested", 0))
+
+    if not skip_scrape and portal.supports_scraping and portal_info.get("can_scrape", True):
+        try:
+            catalog_matched = await job_ingestor.match_existing_catalog_for_user(
+                db=db,
+                user_id=current_user.id,
+                allowed_platforms=[platform_key, portal.name],
+                max_jobs=15,
+            )
+            new_jobs_matched += int(catalog_matched)
+
+            scrape_stats = await job_ingestor.ingest_jobs(
+                db=db,
+                user_id=current_user.id,
+                platforms=[platform_key],
+                max_new_jobs=15,
+                discovered_via="portal_connect",
+            )
+            new_jobs_matched += int(scrape_stats.get("new_jobs_ingested", 0))
+            portal_status = (scrape_stats.get("portal_statuses") or {}).get(platform_key)
+            if portal_status in ("captcha_blocked", "auth_required"):
+                discovery_status = portal_status
+        except Exception as disc_err:
+            discovery_message = f"Live discovery notice: {disc_err}"
+
+    # Load user's top matched jobs for this portal to return right after connecting
+    matched_rows = (
+        await db.execute(
+            select(JobListing, UserJobMatch)
+            .join(UserJobMatch, UserJobMatch.job_id == JobListing.id)
+            .filter(
+                UserJobMatch.user_id == current_user.id,
+                or_(
+                    JobListing.portal_id == portal.id,
+                    JobListing.platform.ilike(f"%{portal.name}%"),
+                    JobListing.platform.ilike(f"%{platform_key}%"),
+                ),
+            )
+            .order_by(UserJobMatch.match_score.desc())
+            .limit(12)
+        )
+    ).all()
+
+    matched_jobs_payload = [
+        {
+            "id": job.id,
+            "title": job.title,
+            "company": job.company,
+            "platform": job.platform,
+            "location": job.location or "Remote",
+            "workplace_type": job.workplace_type or "Remote",
+            "match_score": match.match_score,
+            "apply_url": job.apply_url,
+            "status": match.status,
+        }
+        for job, match in matched_rows
+    ]
+
+    if matched_jobs_payload:
+        discovery_status = "matched"
+        discovery_message = (
+            f"Showing {len(matched_jobs_payload)} Master Profile match"
+            f"{'es' if len(matched_jobs_payload) != 1 else ''} from {portal.name}."
+        )
+    elif discovery_status == "captcha_blocked":
+        discovery_message = (
+            f"{portal.name} showed an anti-bot verification challenge to cloud browsing. "
+            f"Open {portal.name} job search in Chrome and click 'Sync Active Tab' in the extension to capture matched jobs directly."
+        )
+    elif discovery_status == "auth_required":
+        discovery_message = f"{portal.name} requested a fresh login session. Re-sync while logged in."
+    elif not discovery_message:
+        discovery_message = f"{portal.name} connected. Click 'Ingest Jobs' with a role keyword to fetch more matches."
+
     refreshed_entitlements = await resolve_user_entitlements(db, current_user)
     updated_portal = next((p for p in refreshed_entitlements["portals"] if p["platform_key"] == platform_key), None)
+    total_matched = updated_portal.get("matched_jobs_count", len(matched_jobs_payload)) if updated_portal else len(matched_jobs_payload)
+
     return {
         "success": True,
-        "message": f"Connected {portal.name} for {current_user.email} ({cookies_count} cookies saved).",
+        "message": f"Connected {portal.name} for {current_user.email} ({cookies_count} cookies saved). {discovery_message}",
         "platform": updated_portal,
+        "jobs_matched_count": total_matched,
+        "new_jobs_matched": new_jobs_matched,
+        "matched_jobs": matched_jobs_payload,
+        "discovery_status": discovery_status,
+        "discovery_message": discovery_message,
     }
 
 

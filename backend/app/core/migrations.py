@@ -119,7 +119,7 @@ DEFAULT_PORTALS = [
         "api_base_url": None,
         "min_tier_level": 2,
         "feature_flag_key": "portal.linkedin",
-        "supports_scraping": False,
+        "supports_scraping": True,
         "supports_auto_apply": True,
         "supports_profile_sync": True,
         "is_enabled": True,
@@ -135,7 +135,7 @@ DEFAULT_PORTALS = [
         "api_base_url": None,
         "min_tier_level": 2,
         "feature_flag_key": "portal.naukri",
-        "supports_scraping": False,
+        "supports_scraping": True,
         "supports_auto_apply": True,
         "supports_profile_sync": True,
         "is_enabled": True,
@@ -151,7 +151,7 @@ DEFAULT_PORTALS = [
         "api_base_url": None,
         "min_tier_level": 2,
         "feature_flag_key": "portal.indeed",
-        "supports_scraping": False,
+        "supports_scraping": True,
         "supports_auto_apply": True,
         "supports_profile_sync": True,
         "is_enabled": True,
@@ -167,7 +167,7 @@ DEFAULT_PORTALS = [
         "api_base_url": None,
         "min_tier_level": 2,
         "feature_flag_key": "portal.glassdoor",
-        "supports_scraping": False,
+        "supports_scraping": True,
         "supports_auto_apply": True,
         "supports_profile_sync": False,
         "is_enabled": True,
@@ -183,7 +183,7 @@ DEFAULT_PORTALS = [
         "api_base_url": None,
         "min_tier_level": 3,
         "feature_flag_key": "portal.upwork",
-        "supports_scraping": False,
+        "supports_scraping": True,
         "supports_auto_apply": True,
         "supports_profile_sync": True,
         "is_enabled": True,
@@ -199,7 +199,7 @@ DEFAULT_PORTALS = [
         "api_base_url": None,
         "min_tier_level": 3,
         "feature_flag_key": "portal.monster",
-        "supports_scraping": False,
+        "supports_scraping": True,
         "supports_auto_apply": True,
         "supports_profile_sync": False,
         "is_enabled": True,
@@ -215,7 +215,7 @@ DEFAULT_PORTALS = [
         "api_base_url": None,
         "min_tier_level": 3,
         "feature_flag_key": "portal.jobright",
-        "supports_scraping": False,
+        "supports_scraping": True,
         "supports_auto_apply": True,
         "supports_profile_sync": False,
         "is_enabled": True,
@@ -231,7 +231,7 @@ DEFAULT_PORTALS = [
         "api_base_url": None,
         "min_tier_level": 3,
         "feature_flag_key": "portal.workindia",
-        "supports_scraping": False,
+        "supports_scraping": True,
         "supports_auto_apply": True,
         "supports_profile_sync": False,
         "is_enabled": True,
@@ -272,6 +272,7 @@ ALTER_STATEMENTS = [
     "ALTER TABLE application_records ADD COLUMN IF NOT EXISTS user_job_match_id VARCHAR(36) REFERENCES user_job_matches(id) ON DELETE SET NULL",
     "ALTER TABLE interview_preps ADD COLUMN IF NOT EXISTS user_id VARCHAR(36) REFERENCES users(id) ON DELETE CASCADE",
     "ALTER TABLE interview_preps ADD COLUMN IF NOT EXISTS job_id VARCHAR(36) REFERENCES job_listings(id) ON DELETE SET NULL",
+    "CREATE TABLE IF NOT EXISTS saas_migrations (migration_key VARCHAR(80) PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT NOW())",
 ]
 
 
@@ -343,4 +344,36 @@ async def run_saas_migrations_and_seed() -> None:
                 ),
                 {"pid": portal.id, "pkey": pkey},
             )
+
+        # 6. One-time upgrade: enable job discovery scraping for session-based portals on existing DBs
+        mig_key = "enable_connected_portal_scraping_v1"
+        already_ran = (
+            await db.execute(
+                text("SELECT 1 FROM saas_migrations WHERE migration_key = :k"),
+                {"k": mig_key},
+            )
+        ).first()
+        if not already_ran:
+            session_keys = ("linkedin", "naukri", "indeed", "glassdoor", "upwork", "monster", "jobright", "workindia")
+            for pkey in session_keys:
+                portal = portals_by_key.get(pkey)
+                if not portal:
+                    continue
+                portal.supports_scraping = True
+                for plan in plans_by_key.values():
+                    if plan.tier_level >= portal.min_tier_level:
+                        acc_res = await db.execute(
+                            select(PlanPortalAccess).filter(
+                                PlanPortalAccess.plan_id == plan.id,
+                                PlanPortalAccess.portal_id == portal.id,
+                            )
+                        )
+                        acc = acc_res.scalars().first()
+                        if acc:
+                            acc.can_scrape = True
+            await db.execute(
+                text("INSERT INTO saas_migrations (migration_key) VALUES (:k) ON CONFLICT DO NOTHING"),
+                {"k": mig_key},
+            )
+
         await db.commit()
