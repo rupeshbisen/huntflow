@@ -12,9 +12,9 @@ from backend.app.automation.portal_sync_engine import sync_master_profile_to_por
 from backend.app.automation.session_store import session_store
 from backend.app.core.auth import get_current_user
 from backend.app.core.database import get_db
-from backend.app.core.entitlements import resolve_user_entitlements
+from backend.app.core.entitlements import get_allowed_scrape_portals, resolve_user_entitlements
 from backend.app.core.security import encrypt_secret
-from backend.app.core.utils import extract_skill_names
+from backend.app.core.utils import extract_skill_names, is_master_profile_ready
 from backend.app.models.job import JobListing
 from backend.app.models.profile import CandidateProfile
 from backend.app.models.saas import PortalCatalog, PortalSyncLog, User, UserJobMatch, UserPlatformConnection
@@ -115,7 +115,35 @@ async def update_profile(
     if rows:
         await db.commit()
 
-    return {"success": True, "profile": profile}
+    scrape_triggered = False
+    jobs_ingested = 0
+    ingested_jobs: List[Dict[str, Any]] = []
+    if is_master_profile_ready(profile):
+        try:
+            entitlements = await resolve_user_entitlements(db, current_user)
+            allowed_scrape = get_allowed_scrape_portals(entitlements)
+            if allowed_scrape:
+                scrape_triggered = True
+                stats = await job_ingestor.ingest_jobs(
+                    db=db,
+                    user_id=current_user.id,
+                    platforms=allowed_scrape,
+                    max_new_jobs=20,
+                    discovered_via="profile_save",
+                    freshness=profile.freshness_preference,
+                )
+                jobs_ingested = int(stats.get("new_jobs_ingested", 0))
+                ingested_jobs = stats.get("ingested_jobs", [])
+        except Exception:
+            await db.rollback()
+
+    return {
+        "success": True,
+        "profile": profile,
+        "scrape_triggered": scrape_triggered,
+        "jobs_ingested": jobs_ingested,
+        "ingested_jobs": ingested_jobs,
+    }
 
 
 @router.get("/platforms")

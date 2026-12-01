@@ -924,45 +924,51 @@ class JobIngestor:
 
             score_data = await ranking_agent.rank_job(job_data, profile_dict)
 
-            if job_obj is None:
-                embedding = await embedding_engine.get_embedding(
-                    f"{job_data['title']} {job_data.get('description', '')[:1200]}"
-                )
-                plat_label = str(job_data.get("platform") or "Portal")
-                portal_id = job_data.get("portal_id") or portal_id_by_key.get(plat_label.lower())
-                job_obj = JobListing(
-                    portal_id=portal_id,
-                    external_id=job_data.get("external_id"),
-                    platform=plat_label,
-                    title=job_data["title"],
-                    company=job_data.get("company") or plat_label,
-                    location=job_data.get("location") or "Remote",
-                    workplace_type=job_data.get("workplace_type", "Remote"),
-                    apply_url=apply_url,
-                    portal_url=job_data.get("portal_url"),
-                    description=job_data.get("description"),
-                    tags=job_data.get("tags", []),
-                    match_score=score_data["match_score"],
-                    match_reason=score_data["reasoning"],
-                    embedding=embedding,
-                    status="DISCOVERED",
-                    posted_at=job_data.get("posted_at"),
-                )
-                db.add(job_obj)
-                await db.flush()
-                existing_by_url[apply_url] = job_obj
+            try:
+                async with db.begin_nested():
+                    if job_obj is None:
+                        embedding = await embedding_engine.get_embedding(
+                            f"{job_data['title']} {job_data.get('description', '')[:1200]}"
+                        )
+                        plat_label = str(job_data.get("platform") or "Portal")[:50]
+                        portal_id = job_data.get("portal_id") or portal_id_by_key.get(plat_label.lower())
+                        ext_id_raw = job_data.get("external_id")
+                        job_obj = JobListing(
+                            portal_id=portal_id,
+                            external_id=str(ext_id_raw)[:250] if ext_id_raw else None,
+                            platform=plat_label,
+                            title=str(job_data["title"])[:200],
+                            company=(str(job_data.get("company") or plat_label))[:150],
+                            location=(str(job_data.get("location") or "Remote"))[:150],
+                            workplace_type=(str(job_data.get("workplace_type") or "Remote"))[:50],
+                            apply_url=apply_url,
+                            portal_url=job_data.get("portal_url"),
+                            description=job_data.get("description"),
+                            tags=job_data.get("tags", []),
+                            match_score=score_data["match_score"],
+                            match_reason=score_data["reasoning"],
+                            embedding=embedding,
+                            status="DISCOVERED",
+                            posted_at=job_data.get("posted_at"),
+                        )
+                        db.add(job_obj)
+                        await db.flush()
+                        existing_by_url[apply_url] = job_obj
 
-            if user_id:
-                match_obj = UserJobMatch(
-                    user_id=user_id,
-                    job_id=job_obj.id,
-                    match_score=score_data["match_score"],
-                    match_reason=score_data["reasoning"],
-                    status="DISCOVERED",
-                    discovered_via=discovered_via,
-                )
-                db.add(match_obj)
-                existing_user_job_ids.add(job_obj.id)
+                    if user_id:
+                        match_obj = UserJobMatch(
+                            user_id=user_id,
+                            job_id=job_obj.id,
+                            match_score=score_data["match_score"],
+                            match_reason=score_data["reasoning"],
+                            status="DISCOVERED",
+                            discovered_via=discovered_via,
+                        )
+                        db.add(match_obj)
+                        await db.flush()
+                        existing_user_job_ids.add(job_obj.id)
+            except Exception:
+                continue
 
             new_jobs_saved += 1
             platforms_hit.add(job_data["platform"])

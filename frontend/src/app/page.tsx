@@ -228,6 +228,9 @@ export default function Home() {
     try {
       const res = await API.updateProfile(updated);
       if (res.profile) setProfile(res.profile);
+      if (res.ingested_jobs?.length) {
+        setRecentDiscovered(res.ingested_jobs);
+      }
       const [refreshedJobs, refreshedAnalytics] = await Promise.all([
         API.getJobs(),
         API.getAnalytics(),

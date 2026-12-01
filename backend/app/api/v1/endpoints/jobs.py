@@ -9,7 +9,9 @@ from backend.app.automation.job_ingestor import _freshness_cutoff, job_ingestor
 from backend.app.core.auth import get_current_user
 from backend.app.core.database import get_db
 from backend.app.core.entitlements import get_allowed_scrape_portals, resolve_user_entitlements
+from backend.app.core.utils import is_master_profile_ready
 from backend.app.models.job import JobListing
+from backend.app.models.profile import CandidateProfile
 from backend.app.models.saas import ScrapeRun, User, UserJobMatch
 
 router = APIRouter()
@@ -95,23 +97,28 @@ async def list_jobs(
     ordered_query = base_query.order_by(UserJobMatch.match_score.desc())
     rows = (await db.execute(ordered_query)).all()
 
-    # Bootstrap user's personalized queue on first visit without wiping global catalog
+    # Bootstrap user's personalized queue on first visit only when Master Profile required fields are filled
     if not rows and (not platform or platform == "All") and min_score == 0.0:
-        matched_count = await job_ingestor.match_existing_catalog_for_user(
-            db=db,
-            user_id=current_user.id,
-            allowed_platforms=allowed_platforms,
-            max_jobs=20,
-        )
-        if matched_count == 0 and allowed_platforms:
-            await job_ingestor.ingest_jobs(
+        prof_obj = (
+            await db.execute(select(CandidateProfile).filter(CandidateProfile.user_id == current_user.id))
+        ).scalars().first()
+        if is_master_profile_ready(prof_obj):
+            matched_count = await job_ingestor.match_existing_catalog_for_user(
                 db=db,
                 user_id=current_user.id,
-                platforms=allowed_platforms,
-                max_new_jobs=15,
-                discovered_via="initial_feed",
+                allowed_platforms=allowed_platforms,
+                max_jobs=20,
             )
-        rows = (await db.execute(ordered_query)).all()
+            if matched_count == 0 and allowed_platforms:
+                await job_ingestor.ingest_jobs(
+                    db=db,
+                    user_id=current_user.id,
+                    platforms=allowed_platforms,
+                    max_new_jobs=15,
+                    discovered_via="initial_feed",
+                    freshness=prof_obj.freshness_preference if prof_obj else None,
+                )
+            rows = (await db.execute(ordered_query)).all()
 
     return [_serialize_user_job(job, match) for job, match in rows]
 

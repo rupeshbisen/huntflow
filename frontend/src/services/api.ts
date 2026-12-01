@@ -244,7 +244,13 @@ export const API = {
   },
 
   updateProfile: (profile: Partial<CandidateProfile>) =>
-    post<{ success: boolean; profile: CandidateProfile }>('/v1/profile', profile),
+    post<{
+      success: boolean;
+      profile: CandidateProfile;
+      scrape_triggered?: boolean;
+      jobs_ingested?: number;
+      ingested_jobs?: DiscoveredJobSummary[];
+    }>('/v1/profile', profile),
 
   getPlatforms: () =>
     get<PlatformConnection[]>('/v1/profile/platforms'),

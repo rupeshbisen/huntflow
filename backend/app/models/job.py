@@ -10,7 +10,7 @@ class JobListing(Base):
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     portal_id = Column(String(36), ForeignKey("portal_catalog.id", ondelete="SET NULL"), nullable=True, index=True)
-    external_id = Column(String(100), nullable=True, index=True)
+    external_id = Column(String(255), nullable=True, index=True)
     platform = Column(String(50), nullable=False, index=True) # Greenhouse, Lever, LinkedIn, Indeed, Naukri, WorkIndia
     
     title = Column(String(200), nullable=False, index=True)

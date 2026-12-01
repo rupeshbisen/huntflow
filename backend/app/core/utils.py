@@ -15,3 +15,17 @@ def extract_skill_names(skills: Any, limit: Optional[int] = None) -> List[str]:
         elif s:
             names.append(str(s))
     return names
+
+
+def is_master_profile_ready(profile: Any) -> bool:
+    """Return True when required Master Profile fields (name, email, and role/headline/skills) are filled."""
+    if not profile:
+        return False
+    full_name = str(getattr(profile, "full_name", "") or "").strip()
+    email = str(getattr(profile, "email", "") or "").strip()
+    if not full_name or not email:
+        return False
+    headline = str(getattr(profile, "headline", "") or "").strip()
+    target_roles = [r for r in (getattr(profile, "target_roles", None) or []) if str(r or "").strip()]
+    skills = extract_skill_names(getattr(profile, "skills", None))
+    return bool(headline or target_roles or skills)
