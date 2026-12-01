@@ -74,6 +74,7 @@ async def update_profile(
             daemon_enabled=data.get("daemon_enabled", True),
             auto_apply_review_mode=data.get("auto_apply_review_mode", False),
             min_match_score=float(data.get("min_match_score", 75.0)),
+            freshness_preference=data.get("freshness_preference", "3d"),
         )
         db.add(profile)
     else:
@@ -298,6 +299,7 @@ async def connect_platform(
             "match_score": match.match_score,
             "apply_url": job.apply_url,
             "status": match.status,
+            "posted_at": job.posted_at.isoformat() if job.posted_at else None,
         }
         for job, match in matched_rows
     ]

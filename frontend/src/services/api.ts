@@ -255,7 +255,17 @@ export const API = {
     username?: string;
     password?: string;
     api_key?: string;
-  }) => post<{ success: boolean; message: string; platform: PlatformConnection }>('/v1/profile/platforms/connect', data),
+  }) =>
+    post<{
+      success: boolean;
+      message: string;
+      platform: PlatformConnection;
+      jobs_matched_count?: number;
+      new_jobs_matched?: number;
+      matched_jobs?: DiscoveredJobSummary[];
+      discovery_status?: string;
+      discovery_message?: string;
+    }>('/v1/profile/platforms/connect', data),
 
   disconnectPlatform: (platform_key: string) =>
     post<{ success: boolean; message: string }>('/v1/profile/platforms/disconnect', { platform_key }),
@@ -285,16 +295,19 @@ export const API = {
     get<AnalyticsOverview>('/v1/analytics/overview'),
 
   // Job Requisitions & Semantic Ranking
-  getJobs: (params: { platform?: string; workplace_type?: string; min_score?: number } = {}) => {
+  getJobs: (params: { platform?: string; workplace_type?: string; min_score?: number; freshness?: string } = {}) => {
     const query = new URLSearchParams();
     if (params.platform && params.platform !== 'All') query.append('platform', params.platform);
     if (params.workplace_type && params.workplace_type !== 'All') query.append('workplace_type', params.workplace_type);
     if (params.min_score !== undefined) query.append('min_score', params.min_score.toString());
+    if (params.freshness && params.freshness !== 'any' && params.freshness !== 'all') {
+      query.append('freshness', params.freshness);
+    }
     const qs = query.toString();
     return get<JobListing[]>(`/v1/jobs${qs ? `?${qs}` : ''}`);
   },
 
-  triggerScrape: (keyword: string, platform?: string) =>
+  triggerScrape: (keyword: string, platform?: string, freshness?: string) =>
     post<{
       success: boolean;
       message: string;
@@ -304,9 +317,10 @@ export const API = {
         new_jobs_ingested?: number;
         platforms?: string[];
         keyword_used?: string;
+        freshness_used?: string;
         ingested_jobs?: DiscoveredJobSummary[];
       };
-    }>('/v1/jobs/scrape', { keyword, platform }),
+    }>('/v1/jobs/scrape', { keyword, platform, freshness }),
 
   // Autonomous Apply Engine
   startAutoApply: (jobIds: string[], reviewMode: boolean = false) =>

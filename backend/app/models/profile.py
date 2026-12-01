@@ -46,6 +46,8 @@ class CandidateProfile(Base):
     auto_apply_review_mode = Column(Boolean, default=False)
     min_match_score = Column(Float, default=75.0)
     resume_master_path = Column(String(255), nullable=True)
+    # Freshness filter applied at scrape time: "24h" | "3d" | "7d" | "any"
+    freshness_preference = Column(String(10), default="3d")
 
     # AI Vector Representation
     embedding = Column(Vector(settings.EMBEDDING_DIM), nullable=True)

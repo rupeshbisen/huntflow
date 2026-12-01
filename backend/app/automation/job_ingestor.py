@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 import html
 import json
 import os
@@ -54,6 +55,101 @@ def _infer_workplace_type(location: str, is_remote: bool = False) -> str:
     if "hybrid" in loc_lower:
         return "Hybrid"
     return "On-site"
+
+
+def _parse_posted_at(raw_val: Any) -> Optional[datetime]:
+    """Parse ISO dates, epoch timestamps (s/ms), or relative strings ('2 days ago', 'Just posted') into UTC datetime."""
+    if raw_val is None or raw_val == "":
+        return None
+    now = datetime.now(timezone.utc)
+    if isinstance(raw_val, datetime):
+        return raw_val if raw_val.tzinfo else raw_val.replace(tzinfo=timezone.utc)
+    if isinstance(raw_val, (int, float)):
+        try:
+            ts = float(raw_val)
+            if ts > 1e12:
+                ts /= 1000.0
+            if ts > 946684800:  # > year 2000
+                return datetime.fromtimestamp(ts, tz=timezone.utc)
+        except Exception:
+            return None
+        return None
+
+    s = str(raw_val).strip()
+    if not s:
+        return None
+    if s.isdigit():
+        return _parse_posted_at(int(s))
+
+    # Try ISO-8601 first
+    try:
+        iso_candidate = s.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(iso_candidate)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        pass
+
+    low = s.lower()
+    if any(tok in low for tok in ("just now", "just posted", "today", "active today", "few hours", "0 day")):
+        if "few hour" in low:
+            return now - timedelta(hours=3)
+        return now
+    if "yesterday" in low:
+        return now - timedelta(days=1)
+
+    m = re.search(r"(\d+)\s*\+?\s*(min|minute|hr|hour|day|wk|week|mo|month)s?", low)
+    if m:
+        val = int(m.group(1))
+        unit = m.group(2)
+        if unit.startswith("min"):
+            return now - timedelta(minutes=val)
+        if unit in ("hr", "hour"):
+            return now - timedelta(hours=val)
+        if unit == "day":
+            return now - timedelta(days=val)
+        if unit in ("wk", "week"):
+            return now - timedelta(weeks=val)
+        if unit in ("mo", "month"):
+            return now - timedelta(days=val * 30)
+
+    m_short = re.search(r"\b(\d+)\s*(m|h|d|w)\b", low)
+    if m_short:
+        val = int(m_short.group(1))
+        u = m_short.group(2)
+        if u == "m":
+            return now - timedelta(minutes=val)
+        if u == "h":
+            return now - timedelta(hours=val)
+        if u == "d":
+            return now - timedelta(days=val)
+        if u == "w":
+            return now - timedelta(weeks=val)
+
+    return None
+
+
+def _freshness_cutoff(freshness: Optional[str]) -> Optional[datetime]:
+    """Convert freshness key ('24h', '3d', '7d', '14d', '30d', 'any') to UTC cutoff datetime."""
+    if not freshness:
+        return None
+    f = freshness.strip().lower()
+    now = datetime.now(timezone.utc)
+    mapping = {
+        "24h": timedelta(hours=24),
+        "1d": timedelta(days=1),
+        "3d": timedelta(days=3),
+        "7d": timedelta(days=7),
+        "14d": timedelta(days=14),
+        "30d": timedelta(days=30),
+    }
+    delta = mapping.get(f)
+    return (now - delta) if delta else None
+
+
+def _freshness_days(freshness: Optional[str]) -> Optional[int]:
+    if not freshness:
+        return None
+    return {"24h": 1, "1d": 1, "3d": 3, "7d": 7, "14d": 14, "30d": 30}.get(freshness.strip().lower())
 
 
 def _profile_relevance_score(
@@ -207,6 +303,16 @@ def _extract_jobs_from_json_blob(
                     ]
                 else:
                     tags = []
+                raw_posted = (
+                    node.get("datePosted")
+                    or node.get("postedAt")
+                    or node.get("createdDate")
+                    or node.get("publishedAt")
+                    or node.get("createdOn")
+                    or node.get("created_at")
+                    or node.get("listedAt")
+                    or node.get("footerPlaceholderLabel")
+                )
                 seen_urls.add(abs_url)
                 extracted.append({
                     "external_id": f"{portal_key}_{str(node.get('jobId') or node.get('id') or len(seen_urls))}",
@@ -219,6 +325,7 @@ def _extract_jobs_from_json_blob(
                     "portal_url": base_url,
                     "description": desc[:4000] or f"{title.strip()} at {company_raw}",
                     "tags": [t for t in tags if t][:6],
+                    "posted_at": _parse_posted_at(raw_posted),
                 })
 
         for v in node.values():
@@ -262,6 +369,7 @@ class JobIngestor:
                     "portal_url": f"https://boards.greenhouse.io/{board_token}",
                     "description": desc[:4000],
                     "tags": depts[:6] or ["Engineering"],
+                    "posted_at": _parse_posted_at(item.get("updated_at") or item.get("first_published")),
                 })
             return jobs
         except Exception:
@@ -295,6 +403,7 @@ class JobIngestor:
                     "portal_url": item.get("hostedUrl", ""),
                     "description": (item.get("descriptionPlain") or "")[:4000],
                     "tags": tags[:6] or ["Tech"],
+                    "posted_at": _parse_posted_at(item.get("createdAt")),
                 })
             return jobs
         except Exception:
@@ -327,6 +436,7 @@ class JobIngestor:
                     "portal_url": item.get("url", ""),
                     "description": desc[:4000],
                     "tags": [str(t) for t in tags[:6]],
+                    "posted_at": _parse_posted_at(item.get("publication_date")),
                 })
             return jobs
         except Exception:
@@ -357,6 +467,7 @@ class JobIngestor:
                     "portal_url": item.get("url", ""),
                     "description": desc[:4000],
                     "tags": [str(t) for t in (item.get("tags") or [])[:6]],
+                    "posted_at": _parse_posted_at(item.get("created_at")),
                 })
             return jobs
         except Exception:
@@ -370,6 +481,7 @@ class JobIngestor:
         user_id: Optional[str],
         portal_name: str,
         portal_statuses: Dict[str, str],
+        freshness: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Fetch real LinkedIn jobs via public guest search API, with authenticated Playwright fallback."""
         jobs: List[Dict[str, Any]] = []
@@ -378,6 +490,9 @@ class JobIngestor:
         params = {"keywords": keyword, "start": "0"}
         if location:
             params["location"] = location
+        days = _freshness_days(freshness)
+        if days:
+            params["f_TPR"] = f"r{days * 86400}"
 
         try:
             res = await client.get(
@@ -395,6 +510,7 @@ class JobIngestor:
                     title_m = re.search(r'<h3[^>]*class="[^"]*base-search-card__title[^"]*"[^>]*>(.*?)</h3>', block, flags=re.DOTALL)
                     comp_m = re.search(r'<h4[^>]*class="[^"]*base-search-card__subtitle[^"]*"[^>]*>(.*?)</h4>', block, flags=re.DOTALL)
                     loc_m = re.search(r'<span[^>]*class="[^"]*job-search-card__location[^"]*"[^>]*>(.*?)</span>', block, flags=re.DOTALL)
+                    time_m = re.search(r'<time[^>]*datetime="([^"]+)"[^>]*>(.*?)</time>', block, flags=re.DOTALL)
                     if not link_m or not title_m:
                         continue
                     apply_url = html.unescape(link_m.group(1)).split("?")[0].strip()
@@ -404,6 +520,8 @@ class JobIngestor:
                     title = _clean_html(title_m.group(1))
                     company = _clean_html(comp_m.group(1)) if comp_m else "Company on LinkedIn"
                     loc_str = _clean_html(loc_m.group(1)) if loc_m else (location or "Remote")
+                    posted_raw = time_m.group(1) if time_m else None
+                    posted_at = _parse_posted_at(posted_raw) or (_parse_posted_at(_clean_html(time_m.group(2))) if time_m else None)
                     id_m = re.search(r"-(\d+)(?:/)?$", apply_url)
                     ext_id = f"linkedin_{id_m.group(1)}" if id_m else f"linkedin_{len(seen_urls)}"
                     jobs.append({
@@ -417,15 +535,19 @@ class JobIngestor:
                         "portal_url": "https://www.linkedin.com/jobs/",
                         "description": f"{title} at {company} ({loc_str}) sourced via LinkedIn.",
                         "tags": ["LinkedIn"],
+                        "posted_at": posted_at,
                     })
         except Exception:
             pass
 
         if len(jobs) < 5 and session_store.has_session("linkedin", user_id=user_id):
+            pw_url = f"https://www.linkedin.com/jobs/search/?keywords={quote_plus(keyword)}&location={quote_plus(location or '')}"
+            if days:
+                pw_url += f"&f_TPR=r{days * 86400}"
             pw_jobs = await self._fetch_playwright_portal(
                 platform_key="linkedin",
                 portal_name=portal_name,
-                target_url=f"https://www.linkedin.com/jobs/search/?keywords={quote_plus(keyword)}&location={quote_plus(location or '')}",
+                target_url=pw_url,
                 user_id=user_id,
                 portal_statuses=portal_statuses,
             )
@@ -448,11 +570,13 @@ class JobIngestor:
         user_id: Optional[str],
         portal_name: str,
         portal_statuses: Dict[str, str],
+        freshness: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Fetch real Naukri jobs via Naukri search API and/or authenticated Playwright session."""
         session_info = _load_user_session_info("naukri", user_id)
         slug = re.sub(r"[^a-z0-9]+", "-", keyword.lower()).strip("-") or "software-engineer"
         api_url = "https://www.naukri.com/jobapi/v3/search"
+        days = _freshness_days(freshness)
         params: Dict[str, Any] = {
             "noOfResults": 20,
             "urlType": "search_by_keyword",
@@ -463,6 +587,8 @@ class JobIngestor:
         }
         if location:
             params["location"] = location
+        if days:
+            params["jobAge"] = days
 
         headers = {
             "appid": "109",
@@ -492,6 +618,8 @@ class JobIngestor:
             target_url = f"https://www.naukri.com/{slug}-jobs?k={quote_plus(keyword)}"
             if location:
                 target_url += f"&l={quote_plus(location)}"
+            if days:
+                target_url += f"&jobAge={days}"
             jobs = await self._fetch_playwright_portal(
                 platform_key="naukri",
                 portal_name=portal_name,
@@ -612,6 +740,8 @@ class JobIngestor:
                         const compEl = card.querySelector('[class*="comp-name"], [class*="company"], [data-testid="company-name"], h4');
                         const locEl = card.querySelector('[class*="loc"], [data-testid="text-location"], [class*="location"]');
                         const snippetEl = card.querySelector('[class*="job-desc"], [class*="snippet"], p');
+                        const dateEl = card.querySelector('time, [datetime], [class*="date"], [class*="posted"], [class*="age"], [data-testid*="date"]');
+                        const postedRaw = dateEl ? (dateEl.getAttribute('datetime') || dateEl.innerText || '').trim() : '';
 
                         seen.add(url);
                         out.push({
@@ -620,6 +750,7 @@ class JobIngestor:
                             location: (locEl ? locEl.innerText : '').trim().split('\\n')[0],
                             description: (snippetEl ? snippetEl.innerText : card.innerText || '').trim().slice(0, 1200),
                             apply_url: url,
+                            posted_raw: postedRaw,
                         });
                     }
                     return out;
@@ -651,6 +782,7 @@ class JobIngestor:
                     "portal_url": target_url,
                     "description": str(card.get("description") or "")[:4000] or f"{card.get('title')} ({portal_name})",
                     "tags": [portal_name],
+                    "posted_at": _parse_posted_at(card.get("posted_raw")),
                 })
 
             if combined:
@@ -681,24 +813,38 @@ class JobIngestor:
         location: str,
         user_id: Optional[str],
         portal_obj: Optional[PortalCatalog],
+        freshness: Optional[str] = None,
     ) -> Optional[str]:
         session_info = _load_user_session_info(platform_key, user_id)
         domains = session_info["domains"]
         q_enc = quote_plus(keyword)
         loc_enc = quote_plus(location or "")
+        days = _freshness_days(freshness)
 
         if platform_key == "indeed":
             host = "in.indeed.com" if any("indeed.co.in" in d for d in domains) else "www.indeed.com"
-            return f"https://{host}/jobs?q={q_enc}&l={loc_enc}"
+            url = f"https://{host}/jobs?q={q_enc}&l={loc_enc}"
+            if days:
+                url += f"&fromage={days}"
+            return url
         if platform_key == "glassdoor":
             host = "www.glassdoor.co.in" if any("glassdoor.co.in" in d for d in domains) else "www.glassdoor.com"
-            return f"https://{host}/Job/jobs.htm?sc.keyword={q_enc}"
+            url = f"https://{host}/Job/jobs.htm?sc.keyword={q_enc}"
+            if days:
+                url += f"&fromAge={days}"
+            return url
         if platform_key == "upwork":
             return f"https://www.upwork.com/nx/search/jobs/?q={q_enc}&sort=recency"
         if platform_key == "monster":
             if any("foundit.in" in d for d in domains):
-                return f"https://www.foundit.in/srp/results?query={q_enc}"
-            return f"https://www.monster.com/jobs/search?q={q_enc}"
+                url = f"https://www.foundit.in/srp/results?query={q_enc}"
+                if days:
+                    url += f"&jobAge={days}"
+                return url
+            url = f"https://www.monster.com/jobs/search?q={q_enc}"
+            if days:
+                url += f"&posted={days}"
+            return url
         if platform_key == "jobright":
             return "https://jobright.ai/jobs/recommend"
         if platform_key == "workindia":
@@ -724,12 +870,17 @@ class JobIngestor:
         max_new_jobs: int = 25,
         discovered_via: str = "daemon",
         skip_relevance_filter: bool = False,
+        freshness: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Filter, rank against Master Profile, deduplicate, and persist JobListing + UserJobMatch."""
+        cutoff_dt = _freshness_cutoff(freshness)
         has_profile_criteria = bool(role_keywords or skill_names) and not skip_relevance_filter
         scored_candidates: List[tuple[int, Dict[str, Any]]] = []
         for job in jobs_list:
             if not job.get("apply_url") or not job.get("title"):
+                continue
+            posted_dt = job.get("posted_at")
+            if cutoff_dt and isinstance(posted_dt, datetime) and posted_dt < cutoff_dt:
                 continue
             comp_lower = (job.get("company") or "").strip().lower()
             if comp_lower and comp_lower in excluded_companies:
@@ -795,6 +946,7 @@ class JobIngestor:
                     match_reason=score_data["reasoning"],
                     embedding=embedding,
                     status="DISCOVERED",
+                    posted_at=job_data.get("posted_at"),
                 )
                 db.add(job_obj)
                 await db.flush()
@@ -824,6 +976,7 @@ class JobIngestor:
                 "match_score": score_data["match_score"],
                 "apply_url": job_obj.apply_url,
                 "status": "DISCOVERED",
+                "posted_at": job_obj.posted_at.isoformat() if job_obj.posted_at else None,
             })
 
         if new_jobs_saved > 0:
@@ -880,6 +1033,7 @@ class JobIngestor:
                 "portal_url": apply_url,
                 "description": _clean_html(str(raw.get("description") or ""))[:4000] or f"{title} via {portal_name}",
                 "tags": [str(t) for t in (raw.get("tags") or [])[:6]] or [portal_name],
+                "posted_at": _parse_posted_at(raw.get("posted_at") or raw.get("posted_raw")),
             })
 
         return await self.save_candidate_jobs(
@@ -906,6 +1060,7 @@ class JobIngestor:
         platforms: Optional[List[str]] = None,
         max_new_jobs: int = 25,
         discovered_via: str = "daemon",
+        freshness: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Fetches live jobs from public ATS feeds AND connected portal sessions tailored to a user's
@@ -921,6 +1076,7 @@ class JobIngestor:
             if profile
             else {}
         )
+        effective_freshness = (freshness or profile_dict.get("freshness_preference") or "3d").strip().lower()
 
         skill_names = extract_skill_names(profile_dict.get("skills"), limit=8)
         target_roles = [str(r).strip() for r in (profile_dict.get("target_roles") or []) if r and str(r).strip()]
@@ -993,16 +1149,16 @@ class JobIngestor:
 
             if "linkedin" in target_platforms:
                 pname = portal_by_key["linkedin"].name if "linkedin" in portal_by_key else "LinkedIn"
-                tasks.append(self._fetch_linkedin(client, primary_query, location_pref, user_id, pname, portal_statuses))
+                tasks.append(self._fetch_linkedin(client, primary_query, location_pref, user_id, pname, portal_statuses, freshness=effective_freshness))
 
             if "naukri" in target_platforms:
                 pname = portal_by_key["naukri"].name if "naukri" in portal_by_key else "Naukri"
-                tasks.append(self._fetch_naukri(client, primary_query, location_pref, user_id, pname, portal_statuses))
+                tasks.append(self._fetch_naukri(client, primary_query, location_pref, user_id, pname, portal_statuses, freshness=effective_freshness))
 
             for pkey in sorted(target_platforms - {"greenhouse", "lever", "remotive", "arbeitnow", "linkedin", "naukri"}):
                 portal_obj = portal_by_key.get(pkey)
                 pname = portal_obj.name if portal_obj else pkey.capitalize()
-                search_url = self._build_portal_search_url(pkey, primary_query, location_pref, user_id, portal_obj)
+                search_url = self._build_portal_search_url(pkey, primary_query, location_pref, user_id, portal_obj, freshness=effective_freshness)
                 if search_url:
                     tasks.append(
                         self._fetch_playwright_portal(
@@ -1034,6 +1190,7 @@ class JobIngestor:
             excluded_companies=excluded_companies,
             max_new_jobs=max_new_jobs,
             discovered_via=discovered_via,
+            freshness=effective_freshness,
         )
 
         return {
@@ -1041,6 +1198,7 @@ class JobIngestor:
             "new_jobs_ingested": saved_stats["new_jobs_ingested"],
             "platforms": saved_stats["platforms"],
             "keyword_used": ", ".join(role_keywords[:2]) or remotive_queries[0],
+            "freshness_used": effective_freshness,
             "ingested_jobs": saved_stats["ingested_jobs"],
             "portal_statuses": portal_statuses,
         }

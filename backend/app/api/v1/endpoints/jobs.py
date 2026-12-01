@@ -5,7 +5,7 @@ from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from backend.app.automation.job_ingestor import job_ingestor
+from backend.app.automation.job_ingestor import _freshness_cutoff, job_ingestor
 from backend.app.core.auth import get_current_user
 from backend.app.core.database import get_db
 from backend.app.core.entitlements import get_allowed_scrape_portals, resolve_user_entitlements
@@ -35,6 +35,7 @@ def _serialize_user_job(job: JobListing, match: UserJobMatch) -> Dict[str, Any]:
         "match_score": match.match_score,
         "match_reason": match.match_reason,
         "status": match.status,
+        "posted_at": job.posted_at.isoformat() if job.posted_at else None,
         "created_at": match.created_at.isoformat() if match.created_at else (job.created_at.isoformat() if job.created_at else None),
     }
 
@@ -45,6 +46,7 @@ async def list_jobs(
     platform: Optional[str] = None,
     workplace_type: Optional[str] = None,
     min_score: float = Query(0.0, ge=0.0, le=100.0),
+    freshness: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -81,6 +83,14 @@ async def list_jobs(
         base_query = base_query.filter(JobListing.workplace_type == workplace_type)
     if min_score > 0:
         base_query = base_query.filter(UserJobMatch.match_score >= min_score)
+    cutoff_dt = _freshness_cutoff(freshness)
+    if cutoff_dt is not None:
+        base_query = base_query.filter(
+            or_(
+                JobListing.posted_at >= cutoff_dt,
+                (JobListing.posted_at.is_(None)) & (JobListing.created_at >= cutoff_dt),
+            )
+        )
 
     ordered_query = base_query.order_by(UserJobMatch.match_score.desc())
     rows = (await db.execute(ordered_query)).all()
@@ -125,6 +135,7 @@ async def trigger_scraper(
         name_or_key_to_portal[p["name"].lower()] = p
 
     keyword = params.get("keyword")
+    freshness = params.get("freshness")
     platform = params.get("platform")
     platforms = params.get("platforms")
     if platform and not platforms:
@@ -186,6 +197,7 @@ async def trigger_scraper(
         platforms=effective_platforms,
         max_new_jobs=25,
         discovered_via="manual_scrape",
+        freshness=freshness,
     )
 
     run.fetched_count = int(stats.get("fetched_total", 0))

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { Navbar } from "../components/Navbar";
+import { Navbar, AppTab } from "../components/Navbar";
 import { JobFeed } from "../components/JobFeed";
 import { TelemetryStage } from "../components/TelemetryStage";
 import { ProfileView } from "../components/ProfileView";
@@ -36,9 +36,7 @@ import {
 
 export default function Home() {
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [activeTab, setActiveTab] = useState<
-    "jobs" | "profile" | "telemetry" | "analytics" | "admin"
-  >("jobs");
+  const [activeTab, setActiveTab] = useState<AppTab>("jobs");
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [jobs, setJobs] = useState<JobListing[]>([]);
   const [applications, setApplications] = useState<ApplicationRecordItem[]>([]);
@@ -200,9 +198,17 @@ export default function Home() {
     api_key?: string;
   }) => {
     try {
-      await API.connectPlatform(data);
-      const updated = await API.getPlatforms();
-      setPlatforms(updated);
+      const res = await API.connectPlatform(data);
+      const [updated, refreshedJobs] = await Promise.all([
+        API.getPlatforms().catch(() => []),
+        API.getJobs().catch(() => []),
+      ]);
+      if (updated.length > 0) setPlatforms(updated);
+      if (refreshedJobs.length > 0) setJobs(refreshedJobs);
+      if (res.matched_jobs?.length) {
+        setRecentDiscovered(res.matched_jobs);
+      }
+      return res;
     } catch (err) {
       alert(err instanceof Error ? err.message : "Failed to connect portal.");
     }
@@ -233,11 +239,9 @@ export default function Home() {
     }
   };
 
-  const handleTabChange = (
-    tab: "jobs" | "profile" | "telemetry" | "analytics" | "admin",
-  ) => {
+  const handleTabChange = (tab: AppTab) => {
     setActiveTab(tab);
-    if (tab === "analytics" || tab === "telemetry") {
+    if (tab === "analytics" || tab === "telemetry" || tab === "applications") {
       Promise.all([
         API.getApplications().catch(() => null),
         API.getDaemonStatus().catch(() => null),
@@ -252,10 +256,10 @@ export default function Home() {
     }
   };
 
-  const handleScrapeJobs = async (keyword: string, platform?: string) => {
+  const handleScrapeJobs = async (keyword: string, platform?: string, freshness?: string) => {
     setScraping(true);
     try {
-      const res = await API.triggerScrape(keyword, platform);
+      const res = await API.triggerScrape(keyword, platform, freshness);
       if (res.details?.ingested_jobs?.length) {
         setRecentDiscovered(res.details.ingested_jobs);
       }
@@ -269,6 +273,25 @@ export default function Home() {
       console.error("Error scraping positions:", err);
     } finally {
       setScraping(false);
+    }
+  };
+
+  const handleAutoApplyBatch = async (jobIds: string[], reviewMode: boolean = false) => {
+    if (!jobIds.length) return;
+    handleTabChange("telemetry");
+    try {
+      await API.startAutoApply(jobIds, reviewMode);
+      const [refreshedApps, refreshedJobs, refreshedAnalytics] =
+        await Promise.all([
+          API.getApplications().catch(() => []),
+          API.getJobs().catch(() => []),
+          API.getAnalytics().catch(() => null),
+        ]);
+      setApplications(refreshedApps);
+      if (refreshedJobs.length > 0) setJobs(refreshedJobs);
+      if (refreshedAnalytics) setAnalytics(refreshedAnalytics);
+    } catch (err) {
+      console.error("Failed to start batch auto-apply:", err);
     }
   };
 
@@ -361,6 +384,7 @@ export default function Home() {
         onOpenPlatformModal={() => setShowPlatformModal(true)}
         connectedCount={connectedPlatformsCount}
         totalPortalsCount={platforms.length || 12}
+        applicationsCount={applications.length}
         onTriggerHunt={handleTriggerAutomationHunt}
         isHunting={hunting}
       />
@@ -382,13 +406,195 @@ export default function Home() {
                 jobs={jobs}
                 platforms={platforms}
                 onAutoApply={handleAutoApply}
+                onAutoApplyBatch={(ids) => handleAutoApplyBatch(ids, false)}
                 onOpenInterviewPrep={handleOpenInterviewPrep}
                 onScrapeJobs={handleScrapeJobs}
                 scraping={scraping}
+                defaultFreshness={profile?.freshness_preference || "3d"}
                 onTriggerHunt={handleTriggerAutomationHunt}
                 recentDiscovered={recentDiscovered}
                 onDismissRecent={() => setRecentDiscovered([])}
               />
+            )}
+
+            {/* Tab 1B: Dedicated Applications Tracker */}
+            {activeTab === "applications" && (
+              <div className="space-y-6">
+                <div className="card-luxury p-6 lg:p-8 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="font-headline-md text-on-surface flex items-center gap-2.5">
+                      <CheckCircle2 className="w-6 h-6 text-secondary" />
+                      <span>Applied Jobs &amp; Autonomous Submissions</span>
+                    </h2>
+                    <p className="font-body-sm text-on-surface-variant mt-1">
+                      Track every Easy Apply &amp; ATS submission, tailored cover letter, and screening response handled by your agent.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleTabChange("jobs")}
+                      className="btn-secondary text-xs"
+                    >
+                      Browse Job Feed
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleAutoApplyBatch(
+                          jobs.filter((j) => j.status !== "APPLIED").slice(0, 5).map((j) => j.id),
+                          false,
+                        )
+                      }
+                      disabled={jobs.filter((j) => j.status !== "APPLIED").length === 0}
+                      className="btn-primary text-xs disabled:opacity-50"
+                    >
+                      <Rocket className="w-3.5 h-3.5" />
+                      <span>Start Auto-Apply (Top 5)</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Status Summary */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="card-luxury px-4 py-3.5">
+                    <p className="text-[11px] font-medium text-outline">Total Records</p>
+                    <p className="text-xl font-bold font-mono text-on-surface mt-0.5">
+                      {applications.length}
+                    </p>
+                  </div>
+                  <div className="card-luxury px-4 py-3.5">
+                    <p className="text-[11px] font-medium text-outline">Submitted (Applied)</p>
+                    <p className="text-xl font-bold font-mono text-secondary mt-0.5">
+                      {applications.filter((a) => a.status === "APPLIED").length}
+                    </p>
+                  </div>
+                  <div className="card-luxury px-4 py-3.5">
+                    <p className="text-[11px] font-medium text-outline">Tailored / Review</p>
+                    <p className="text-xl font-bold font-mono text-primary mt-0.5">
+                      {applications.filter((a) => a.status === "TAILORED").length}
+                    </p>
+                  </div>
+                  <div className="card-luxury px-4 py-3.5">
+                    <p className="text-[11px] font-medium text-outline">Queued / Ready in Feed</p>
+                    <p className="text-xl font-bold font-mono text-tertiary mt-0.5">
+                      {jobs.filter((j) => j.status !== "APPLIED").length}
+                    </p>
+                  </div>
+                </div>
+
+                {applications.length > 0 ? (
+                  <div className="space-y-3">
+                    {applications.map((app) => {
+                      const screeningEntries = app.screening_answers
+                        ? Object.entries(app.screening_answers)
+                        : [];
+                      const isApplied = app.status === "APPLIED";
+                      return (
+                        <div
+                          key={app.id}
+                          className="card-luxury p-5 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-4">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="chip-luxury">{app.platform}</span>
+                                <span className="text-xs font-mono text-primary font-semibold">
+                                  {app.match_score}% match
+                                </span>
+                                <span
+                                  className={`chip-luxury ${
+                                    isApplied
+                                      ? "bg-secondary/15 text-secondary border-secondary/35"
+                                      : "bg-primary-container/15 text-primary border-primary/35"
+                                  }`}
+                                >
+                                  {app.status}
+                                </span>
+                              </div>
+                              <h5 className="font-semibold text-base text-on-surface">
+                                {app.title}
+                              </h5>
+                              <p className="text-xs text-on-surface-variant">
+                                {app.company} · {app.location || "Remote"} ({app.workplace_type || "Remote"})
+                                {app.applied_at && (
+                                  <span className="text-outline">
+                                    {" "}· Applied {new Date(app.applied_at).toLocaleString()}
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {app.confirmation_token && (
+                                <span className="text-[11px] font-mono text-outline bg-input-base px-2.5 py-1 rounded-lg border border-white/10">
+                                  Ref: {app.confirmation_token}
+                                </span>
+                              )}
+                              {app.apply_url && (
+                                <a
+                                  href={app.apply_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn-secondary py-1.5 px-3 text-xs"
+                                >
+                                  <span>Posting</span>
+                                  <ExternalLink className="w-3.5 h-3.5 text-primary" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+
+                          {(app.custom_cover_letter || screeningEntries.length > 0) && (
+                            <details className="pt-2 border-t border-white/10 text-xs text-on-surface-variant">
+                              <summary className="cursor-pointer font-medium text-primary hover:underline select-none">
+                                Inspect Tailored Cover Letter
+                                {screeningEntries.length > 0
+                                  ? ` & ${screeningEntries.length} Screening Answers`
+                                  : ""}
+                              </summary>
+                              <div className="mt-3 space-y-3">
+                                {app.custom_cover_letter && (
+                                  <pre className="whitespace-pre-wrap font-sans bg-input-base p-3.5 rounded-xl border border-white/10 text-on-surface-variant leading-relaxed">
+                                    {app.custom_cover_letter}
+                                  </pre>
+                                )}
+                                {screeningEntries.length > 0 && (
+                                  <div className="space-y-2 bg-input-base p-3.5 rounded-xl border border-white/10">
+                                    <div className="font-label-sm text-outline uppercase">
+                                      Screening Q&amp;A Prepared
+                                    </div>
+                                    {screeningEntries.map(([q, a]) => (
+                                      <div key={q}>
+                                        <div className="font-semibold text-on-surface">{q}</div>
+                                        <div className="text-on-surface-variant mt-0.5">
+                                          {typeof a === "string" ? a : JSON.stringify(a)}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </details>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="card-luxury p-10 text-center space-y-3">
+                    <div className="w-12 h-12 rounded-2xl bg-input-base border border-white/10 flex items-center justify-center mx-auto text-primary">
+                      <Rocket className="w-5 h-5" />
+                    </div>
+                    <h4 className="font-headline-sm text-on-surface">
+                      No Applications Recorded Yet
+                    </h4>
+                    <p className="font-body-sm text-on-surface-variant max-w-md mx-auto leading-relaxed">
+                      Connect your portals or ingest jobs in the Job Feed, then click Auto-Apply to let the agent submit applications and track every confirmation here.
+                    </p>
+                  </div>
+                )}
+              </div>
             )}
 
             {/* Tab 2: Live Playwright Telemetry */}
@@ -835,6 +1041,10 @@ export default function Home() {
           onConnect={handleConnectPlatform}
           onDisconnect={handleDisconnectPlatform}
           onSync={handleSyncPlatforms}
+          onViewMatchedJobs={(matched) => {
+            setRecentDiscovered(matched);
+            setActiveTab("jobs");
+          }}
           onRefresh={async () => {
             const [updatedPlatforms, logsData] = await Promise.all([
               API.getPlatforms().catch(() => []),

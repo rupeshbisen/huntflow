@@ -273,6 +273,9 @@ ALTER_STATEMENTS = [
     "ALTER TABLE interview_preps ADD COLUMN IF NOT EXISTS user_id VARCHAR(36) REFERENCES users(id) ON DELETE CASCADE",
     "ALTER TABLE interview_preps ADD COLUMN IF NOT EXISTS job_id VARCHAR(36) REFERENCES job_listings(id) ON DELETE SET NULL",
     "CREATE TABLE IF NOT EXISTS saas_migrations (migration_key VARCHAR(80) PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT NOW())",
+    "ALTER TABLE job_listings ADD COLUMN IF NOT EXISTS posted_at TIMESTAMPTZ",
+    "CREATE INDEX IF NOT EXISTS ix_job_listings_posted_at ON job_listings(posted_at)",
+    "ALTER TABLE candidate_profiles ADD COLUMN IF NOT EXISTS freshness_preference VARCHAR(10) DEFAULT '3d'",
 ]
 
 

@@ -15,7 +15,7 @@ import {
   Check,
   UploadCloud,
 } from 'lucide-react';
-import { PlatformConnection, PortalSyncLogItem } from '../types';
+import { DiscoveredJobSummary, PlatformConnection, PortalSyncLogItem } from '../types';
 
 interface PlatformModalProps {
   platforms: PlatformConnection[];
@@ -25,10 +25,15 @@ interface PlatformModalProps {
   syncingPortals?: boolean;
   syncLogs?: PortalSyncLogItem[];
   onClose: () => void;
-  onConnect: (data: { platform_key: string; session_cookie?: string; username?: string; password?: string; api_key?: string }) => Promise<void>;
+  onConnect: (data: { platform_key: string; session_cookie?: string; username?: string; password?: string; api_key?: string }) => Promise<{
+    matched_jobs?: DiscoveredJobSummary[];
+    discovery_message?: string;
+    jobs_matched_count?: number;
+  } | void>;
   onDisconnect: (platform_key: string) => Promise<void>;
   onSync: () => Promise<void>;
   onRefresh?: () => Promise<void>;
+  onViewMatchedJobs?: (jobs: DiscoveredJobSummary[]) => void;
   syncing: boolean;
 }
 
@@ -44,6 +49,7 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
   onDisconnect,
   onSync,
   onRefresh,
+  onViewMatchedJobs,
   syncing,
 }) => {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -54,6 +60,10 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
   const [copiedUrl, setCopiedUrl] = useState<boolean>(false);
   const [copiedToken, setCopiedToken] = useState<boolean>(false);
   const [rotatingToken, setRotatingToken] = useState<boolean>(false);
+  const [connectNotice, setConnectNotice] = useState<{
+    message: string;
+    jobs: DiscoveredJobSummary[];
+  } | null>(null);
 
   const handleOpenConfig = (p: PlatformConnection) => {
     setSelectedKey(p.platform_key);
@@ -64,12 +74,18 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
   const handleManualSave = async (platform_key: string) => {
     setSavingKey(platform_key);
     try {
-      await onConnect({
+      const res = await onConnect({
         platform_key,
         session_cookie: cookieVal,
         api_key: cookieVal,
       });
       setSelectedKey(null);
+      if (res && (res.discovery_message || (res.matched_jobs && res.matched_jobs.length > 0))) {
+        setConnectNotice({
+          message: res.discovery_message || `Found ${res.matched_jobs?.length || 0} matching jobs.`,
+          jobs: res.matched_jobs || [],
+        });
+      }
     } finally {
       setSavingKey(null);
     }
@@ -166,6 +182,30 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
           </div>
         )}
 
+        {/* Connect Discovery Banner */}
+        {connectNotice && (
+          <div className="p-3.5 rounded-xl bg-secondary/10 border border-secondary/35 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="space-y-0.5 min-w-0">
+              <div className="font-semibold text-secondary flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{connectNotice.message}</span>
+              </div>
+            </div>
+            {connectNotice.jobs.length > 0 && onViewMatchedJobs && (
+              <button
+                type="button"
+                onClick={() => {
+                  onViewMatchedJobs(connectNotice.jobs);
+                  onClose();
+                }}
+                className="btn-primary py-1.5 px-3 text-xs shrink-0"
+              >
+                View {connectNotice.jobs.length} Matches &amp; Apply
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Dynamic Portals List */}
         <div className="overflow-y-auto terminal-scroll pr-1.5 space-y-2.5 flex-1">
           {platforms.map((p) => {
@@ -217,6 +257,11 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
                           </span>
                         ) : (
                           <span className="chip-luxury text-[10px] py-0 px-2">Disconnected</span>
+                        )}
+                        {(p.matched_jobs_count ?? 0) > 0 && (
+                          <span className="chip-luxury text-[10px] py-0 px-2 bg-primary-container/15 border-primary/30 text-primary font-mono">
+                            {p.matched_jobs_count} matches
+                          </span>
                         )}
                       </div>
 

@@ -44,6 +44,7 @@ export interface CandidateProfile {
   daemon_enabled?: boolean;
   auto_apply_review_mode?: boolean;
   min_match_score?: number;
+  freshness_preference?: '24h' | '3d' | '7d' | '14d' | 'any';
 }
 
 export interface JobListing {
@@ -61,6 +62,7 @@ export interface JobListing {
   match_reason?: string;
   status: 'DISCOVERED' | 'SAVED' | 'APPLIED' | 'ARCHIVED';
   job_type?: 'Full-time' | 'Contract' | 'Freelance' | 'Hourly';
+  posted_at?: string | null;
   created_at?: string;
 }
 
@@ -74,6 +76,7 @@ export interface DiscoveredJobSummary {
   match_score: number;
   apply_url: string;
   status: string;
+  posted_at?: string | null;
 }
 
 export interface ProcessedJobSummary {
@@ -223,6 +226,7 @@ export interface PlatformConnection {
   last_synced_at?: string | null;
   last_profile_synced_at?: string | null;
   last_error?: string | null;
+  matched_jobs_count?: number;
 }
 
 export interface PortalSyncLogItem {

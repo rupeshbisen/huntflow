@@ -36,6 +36,9 @@ class JobListing(Base):
     
     # Status
     status = Column(String(50), default="DISCOVERED") # DISCOVERED, SAVED, QUEUED, APPLIED, ARCHIVED
-    
+
+    # Freshness: when the job was originally posted on the portal (None = unknown)
+    posted_at = Column(DateTime(timezone=True), nullable=True, index=True)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())

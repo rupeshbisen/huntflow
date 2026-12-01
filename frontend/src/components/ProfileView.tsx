@@ -466,6 +466,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
               <div>
                 <label className="font-label-sm text-outline">
+                  Default Job Freshness (Scrape Filter)
+                </label>
+                <select
+                  value={formData.freshness_preference || "3d"}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      freshness_preference: e.target.value as CandidateProfile["freshness_preference"],
+                    })
+                  }
+                  className="w-full input-luxury mt-1.5 text-xs"
+                >
+                  <option value="24h">Past 24 Hours (Ultra Fresh)</option>
+                  <option value="3d">Past 3 Days (Recommended)</option>
+                  <option value="7d">Past 7 Days</option>
+                  <option value="14d">Past 14 Days</option>
+                  <option value="any">Any Time</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="font-label-sm text-outline">
                   Preferred Locations (comma-separated)
                 </label>
                 <input

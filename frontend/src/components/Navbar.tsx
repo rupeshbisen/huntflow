@@ -12,11 +12,11 @@ import {
 import { AuthUser, DaemonStatus, LLMConfig } from "../types";
 import { Logo } from "./Logo";
 
+export type AppTab = "jobs" | "applications" | "profile" | "telemetry" | "analytics" | "admin";
+
 interface NavbarProps {
-  activeTab: "jobs" | "profile" | "telemetry" | "analytics" | "admin";
-  setActiveTab: (
-    tab: "jobs" | "profile" | "telemetry" | "analytics" | "admin",
-  ) => void;
+  activeTab: AppTab;
+  setActiveTab: (tab: AppTab) => void;
   daemonStatus: DaemonStatus | null;
   llmConfig: LLMConfig | null;
   user?: AuthUser | null;
@@ -25,6 +25,7 @@ interface NavbarProps {
   onOpenPlatformModal: () => void;
   connectedCount: number;
   totalPortalsCount?: number;
+  applicationsCount?: number;
   onTriggerHunt: () => void;
   isHunting: boolean;
 }
@@ -40,15 +41,18 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenPlatformModal,
   connectedCount,
   totalPortalsCount = 12,
+  applicationsCount = 0,
   onTriggerHunt,
   isHunting,
 }) => {
   const isAdmin = user?.role === "admin";
   const tabs: Array<{
-    id: "jobs" | "profile" | "telemetry" | "analytics" | "admin";
+    id: AppTab;
     label: string;
+    badge?: number;
   }> = [
     { id: "jobs", label: "Job Feed" },
+    { id: "applications", label: "Applications", badge: applicationsCount > 0 ? applicationsCount : undefined },
     { id: "telemetry", label: "Live Telemetry" },
     { id: "profile", label: "Master Profile" },
     { id: "analytics", label: "Pipeline CRM" },
@@ -83,6 +87,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 {tab.id === "admin" && <Shield className="w-3 h-3" />}
                 <span>{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <span className="px-1.5 py-0 rounded-full text-[10px] font-mono bg-primary/20 text-primary">
+                    {tab.badge}
+                  </span>
+                )}
               </button>
             );
           })}

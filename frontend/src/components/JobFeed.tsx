@@ -19,15 +19,50 @@ import {
   CheckCircle2,
   Layers,
   Lock,
+  Clock,
 } from "lucide-react";
+
+function formatPostedAgo(postedAt?: string | null): string | null {
+  if (!postedAt) return null;
+  const ts = new Date(postedAt).getTime();
+  if (Number.isNaN(ts)) return null;
+  const diffMs = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) return mins <= 2 ? "Just posted" : `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  const weeks = Math.floor(days / 7);
+  if (weeks < 5) return `${weeks}w ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+function matchesFreshnessWindow(
+  postedAt: string | null | undefined,
+  createdAt: string | undefined,
+  windowKey: string,
+): boolean {
+  if (windowKey === "any") return true;
+  const hoursMap: Record<string, number> = { "24h": 24, "3d": 72, "7d": 168 };
+  const maxHours = hoursMap[windowKey];
+  if (!maxHours) return true;
+  const ref = postedAt || createdAt;
+  if (!ref) return true;
+  const ts = new Date(ref).getTime();
+  if (Number.isNaN(ts)) return true;
+  return Date.now() - ts <= maxHours * 3600 * 1000;
+}
 
 interface JobFeedProps {
   jobs: JobListing[];
   platforms?: PlatformConnection[];
   onAutoApply: (job: JobListing, reviewMode: boolean) => void;
+  onAutoApplyBatch?: (jobIds: string[]) => void;
   onOpenInterviewPrep: (job: JobListing) => void;
-  onScrapeJobs: (keyword: string, platform?: string) => void;
+  onScrapeJobs: (keyword: string, platform?: string, freshness?: string) => void;
   scraping: boolean;
+  defaultFreshness?: string;
   onTriggerHunt?: () => void;
   recentDiscovered?: DiscoveredJobSummary[];
   onDismissRecent?: () => void;
@@ -37,9 +72,11 @@ export const JobFeed: React.FC<JobFeedProps> = ({
   jobs,
   platforms: dynamicPlatforms = [],
   onAutoApply,
+  onAutoApplyBatch,
   onOpenInterviewPrep,
   onScrapeJobs,
   scraping,
+  defaultFreshness = "3d",
   onTriggerHunt,
   recentDiscovered = [],
   onDismissRecent,
@@ -47,6 +84,9 @@ export const JobFeed: React.FC<JobFeedProps> = ({
   const [selectedPlatform, setSelectedPlatform] = useState<string>("All");
   const [showAllPlatforms, setShowAllPlatforms] = useState<boolean>(false);
   const [minScore, setMinScore] = useState<number>(60);
+  const [freshnessFilter, setFreshnessFilter] = useState<"any" | "24h" | "3d" | "7d">("any");
+  const [scrapeFreshnessOverride, setScrapeFreshnessOverride] = useState<string | null>(null);
+  const scrapeFreshness = scrapeFreshnessOverride ?? defaultFreshness ?? "3d";
   const [searchKeyword, setSearchKeyword] =
     useState<string>("Software Engineer");
   const [sortBy, setSortBy] = useState<"match" | "newest">("match");
@@ -103,17 +143,27 @@ export const JobFeed: React.FC<JobFeedProps> = ({
       selectedPlatform === "All" ||
       job.platform.toLowerCase() === selectedPlatform.toLowerCase();
     const matchesScore = (job.match_score || 0) >= minScore;
-    return matchesPlatform && matchesScore;
+    const matchesFresh = matchesFreshnessWindow(
+      job.posted_at,
+      job.created_at,
+      freshnessFilter,
+    );
+    return matchesPlatform && matchesScore && matchesFresh;
   });
 
   const sortedJobs = [...filteredJobs].sort((a, b) => {
     if (sortBy === "newest") {
-      const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
-      const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+      const ta = (a.posted_at || a.created_at) ? new Date((a.posted_at || a.created_at)!).getTime() : 0;
+      const tb = (b.posted_at || b.created_at) ? new Date((b.posted_at || b.created_at)!).getTime() : 0;
       if (tb !== ta) return tb - ta;
     }
     return (b.match_score || 0) - (a.match_score || 0);
   });
+
+  const eligibleTopIds = sortedJobs
+    .filter((j) => j.status !== "APPLIED")
+    .slice(0, 5)
+    .map((j) => j.id);
 
   const highFitCount = jobs.filter((j) => (j.match_score || 0) >= 80).length;
   const appliedCount = jobs.filter((j) => j.status === "APPLIED").length;
@@ -209,6 +259,7 @@ export const JobFeed: React.FC<JobFeedProps> = ({
             onScrapeJobs(
               searchKeyword,
               selectedPlatform !== "All" ? selectedPlatform : undefined,
+              scrapeFreshness,
             );
           }}
           className="flex flex-wrap items-center gap-2.5"
@@ -229,6 +280,19 @@ export const JobFeed: React.FC<JobFeedProps> = ({
             </kbd>
           </div>
 
+          <select
+            aria-label="Scrape freshness filter"
+            value={scrapeFreshness}
+            onChange={(e) => setScrapeFreshnessOverride(e.target.value)}
+            className="input-luxury py-2.5 text-xs"
+            title="Freshness filter applied when scraping portals"
+          >
+            <option value="24h">Past 24h</option>
+            <option value="3d">Past 3 days</option>
+            <option value="7d">Past 7 days</option>
+            <option value="any">Any time</option>
+          </select>
+
           <button
             type="submit"
             disabled={scraping}
@@ -239,6 +303,18 @@ export const JobFeed: React.FC<JobFeedProps> = ({
             />
             <span>{scraping ? "Ingesting..." : "Ingest Jobs"}</span>
           </button>
+
+          {onAutoApplyBatch && eligibleTopIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onAutoApplyBatch(eligibleTopIds)}
+              className="btn-secondary whitespace-nowrap border-secondary/35 text-secondary"
+              title="Start autonomous apply agent on top matched jobs"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Auto-Apply Top {eligibleTopIds.length}</span>
+            </button>
+          )}
 
           {onTriggerHunt && (
             <button
@@ -313,11 +389,35 @@ export const JobFeed: React.FC<JobFeedProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3 ml-auto">
+            <div className="flex items-center gap-1 bg-input-base/70 p-0.5 rounded-xl border border-white/10">
+              {(
+                [
+                  { id: "any", label: "All dates" },
+                  { id: "24h", label: "24h" },
+                  { id: "3d", label: "3d" },
+                  { id: "7d", label: "7d" },
+                ] as const
+              ).map((fw) => (
+                <button
+                  key={fw.id}
+                  type="button"
+                  onClick={() => setFreshnessFilter(fw.id)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                    freshnessFilter === fw.id
+                      ? "bg-primary-container/25 text-primary border border-primary/35"
+                      : "text-outline hover:text-on-surface"
+                  }`}
+                >
+                  {fw.label}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={() => setSortBy(sortBy === "match" ? "newest" : "match")}
               className="chip-luxury cursor-pointer"
-              title="Toggle sort order between highest match score and newest discovered"
+              title="Toggle sort order between highest match score and newest posted"
             >
               <ArrowUpDown className="w-3 h-3 text-primary" />
               <span>{sortBy === "match" ? "Highest Match" : "Newest"}</span>
@@ -476,7 +576,7 @@ export const JobFeed: React.FC<JobFeedProps> = ({
                     <span className="truncate">{job.company}</span>
                   </p>
 
-                  {/* Location & Compensation */}
+                  {/* Location, Posted Date & Compensation */}
                   <div className="flex flex-wrap items-center gap-3 text-xs text-outline mt-2">
                     <span className="flex items-center gap-1 min-w-0">
                       <MapPin className="w-3.5 h-3.5 text-outline shrink-0" />
@@ -484,6 +584,30 @@ export const JobFeed: React.FC<JobFeedProps> = ({
                         {job.location || "Remote"}
                       </span>
                     </span>
+                    {(() => {
+                      const postedLabel = formatPostedAgo(job.posted_at);
+                      if (postedLabel) {
+                        return (
+                          <span
+                            className="flex items-center gap-1 text-primary/90 font-medium"
+                            title={`Listed on ${new Date(job.posted_at!).toLocaleString()}`}
+                          >
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>{postedLabel}</span>
+                          </span>
+                        );
+                      }
+                      const fetchedLabel = formatPostedAgo(job.created_at);
+                      return fetchedLabel ? (
+                        <span
+                          className="flex items-center gap-1 text-outline/80"
+                          title="Portal did not expose a listing date; showing discovery time"
+                        >
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span>Found {fetchedLabel}</span>
+                        </span>
+                      ) : null;
+                    })()}
                     {job.salary_min && (
                       <span className="flex items-center gap-1 text-secondary font-medium font-mono">
                         <DollarSign className="w-3.5 h-3.5" />
