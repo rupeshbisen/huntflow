@@ -42,21 +42,51 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     target_roles: [],
     preferred_locations: [],
     excluded_companies: [],
-    min_salary: 100000,
-    target_salary: 140000,
+    min_salary: 0,
+    target_salary: 0,
     salary_currency: "USD",
     workplace_preference: "Remote",
     authorized_to_work: true,
     requires_sponsorship: false,
-    notice_period: "Immediate / 2 Weeks",
+    notice_period: "",
     daemon_enabled: true,
     auto_apply_review_mode: false,
     min_match_score: 75,
   };
 
-  const [formData, setFormData] = useState<CandidateProfile>(
-    profile || defaultProfile,
-  );
+  const [formData, setFormData] = useState<CandidateProfile>(() => {
+    if (!profile) return defaultProfile;
+    return {
+      ...defaultProfile,
+      ...profile,
+      full_name: profile.full_name ?? "",
+      email: profile.email ?? "",
+      phone: profile.phone ?? "",
+      location: profile.location ?? "",
+      headline: profile.headline ?? "",
+      summary: profile.summary ?? "",
+      linkedin_url: profile.linkedin_url ?? "",
+      github_url: profile.github_url ?? "",
+      portfolio_url: profile.portfolio_url ?? "",
+      skills: profile.skills ?? [],
+      experience: profile.experience ?? [],
+      education: profile.education ?? [],
+      target_roles: profile.target_roles ?? [],
+      preferred_locations: profile.preferred_locations ?? [],
+      excluded_companies: profile.excluded_companies ?? [],
+      min_salary: profile.min_salary ?? 0,
+      target_salary: profile.target_salary ?? 0,
+      salary_currency: profile.salary_currency ?? "USD",
+      workplace_preference: profile.workplace_preference ?? "Remote",
+      authorized_to_work: profile.authorized_to_work ?? true,
+      requires_sponsorship: profile.requires_sponsorship ?? false,
+      notice_period: profile.notice_period ?? "",
+      daemon_enabled: profile.daemon_enabled ?? true,
+      auto_apply_review_mode: profile.auto_apply_review_mode ?? false,
+      min_match_score: profile.min_match_score ?? 75,
+      freshness_preference: profile.freshness_preference ?? "3d",
+    };
+  });
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [newSkillName, setNewSkillName] = useState("");
   const [newSkillYears, setNewSkillYears] = useState(3);
@@ -240,7 +270,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 type="text"
                 required
                 placeholder="e.g. Alex Mercer"
-                value={formData.full_name}
+                value={formData.full_name ?? ""}
                 onChange={(e) =>
                   setFormData({ ...formData, full_name: e.target.value })
                 }
@@ -256,7 +286,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 type="email"
                 required
                 placeholder="alex.mercer@gmail.com"
-                value={formData.email}
+                value={formData.email ?? ""}
                 onChange={(e) =>
                   setFormData({ ...formData, email: e.target.value })
                 }
@@ -269,7 +299,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <input
                 type="text"
                 placeholder="+1 (555) 234-5678"
-                value={formData.phone}
+                value={formData.phone ?? ""}
                 onChange={(e) =>
                   setFormData({ ...formData, phone: e.target.value })
                 }
@@ -284,7 +314,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <input
                 type="text"
                 placeholder="San Francisco, CA (Remote)"
-                value={formData.location}
+                value={formData.location ?? ""}
                 onChange={(e) =>
                   setFormData({ ...formData, location: e.target.value })
                 }
@@ -377,7 +407,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 Workplace Preference
               </label>
               <select
-                value={formData.workplace_preference}
+                value={formData.workplace_preference ?? "Remote"}
                 onChange={(e) =>
                   setFormData({
                     ...formData,
@@ -402,7 +432,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="flex items-center gap-2 mt-1.5">
                 <input
                   type="number"
-                  value={formData.target_salary}
+                  value={formData.target_salary ?? 0}
                   onChange={(e) =>
                     setFormData({
                       ...formData,
@@ -424,7 +454,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <input
                 type="text"
                 placeholder="Immediate / 2 Weeks"
-                value={formData.notice_period}
+                value={formData.notice_period ?? ""}
                 onChange={(e) =>
                   setFormData({ ...formData, notice_period: e.target.value })
                 }
@@ -547,7 +577,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <input
                 type="text"
                 placeholder="Senior Full Stack & AI Systems Engineer"
-                value={formData.headline}
+                value={formData.headline ?? ""}
                 onChange={(e) =>
                   setFormData({ ...formData, headline: e.target.value })
                 }
@@ -562,7 +592,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <textarea
                 rows={5}
                 placeholder="Describe your background, core architectures, tech stack, and proudest engineering accomplishments..."
-                value={formData.summary}
+                value={formData.summary ?? ""}
                 onChange={(e) =>
                   setFormData({ ...formData, summary: e.target.value })
                 }

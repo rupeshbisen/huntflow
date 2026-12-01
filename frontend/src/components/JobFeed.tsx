@@ -63,6 +63,7 @@ interface JobFeedProps {
   onScrapeJobs: (keyword: string, platform?: string, freshness?: string) => void;
   scraping: boolean;
   defaultFreshness?: string;
+  defaultKeyword?: string;
   onTriggerHunt?: () => void;
   recentDiscovered?: DiscoveredJobSummary[];
   onDismissRecent?: () => void;
@@ -77,6 +78,7 @@ export const JobFeed: React.FC<JobFeedProps> = ({
   onScrapeJobs,
   scraping,
   defaultFreshness = "3d",
+  defaultKeyword = "",
   onTriggerHunt,
   recentDiscovered = [],
   onDismissRecent,
@@ -87,8 +89,8 @@ export const JobFeed: React.FC<JobFeedProps> = ({
   const [freshnessFilter, setFreshnessFilter] = useState<"any" | "24h" | "3d" | "7d">("any");
   const [scrapeFreshnessOverride, setScrapeFreshnessOverride] = useState<string | null>(null);
   const scrapeFreshness = scrapeFreshnessOverride ?? defaultFreshness ?? "3d";
-  const [searchKeyword, setSearchKeyword] =
-    useState<string>("Software Engineer");
+  const [searchKeywordOverride, setSearchKeywordOverride] = useState<string | null>(null);
+  const searchKeyword = searchKeywordOverride ?? defaultKeyword ?? "";
   const [sortBy, setSortBy] = useState<"match" | "newest">("match");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -270,7 +272,7 @@ export const JobFeed: React.FC<JobFeedProps> = ({
               ref={searchInputRef}
               type="text"
               value={searchKeyword}
-              onChange={(e) => setSearchKeyword(e.target.value)}
+              onChange={(e) => setSearchKeywordOverride(e.target.value)}
               placeholder="Role, stack, or keyword (e.g. Python, Full Stack, DevOps)..."
               aria-label="Job ingest keyword"
               className="w-full input-luxury pl-11 pr-12 py-2.5 text-sm"

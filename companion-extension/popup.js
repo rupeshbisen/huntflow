@@ -175,6 +175,65 @@ async function extractTabLocalStorage(portal) {
   }
 }
 
+async function extractActiveTabJobs(portal) {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs && tabs[0];
+    if (!tab || !tab.id || !tab.url) return [];
+    const matchesDomain = (portal.domains || []).some((d) => tab.url.includes(d));
+    if (!matchesDomain) return [];
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const out = [];
+        const seen = new Set();
+        const cardSelectors = [
+          '[data-jk]',
+          '[data-job-id]',
+          '[data-occludable-job-id]',
+          '[data-test="JobTile"]',
+          '.srp-jobtuple-wrapper',
+          'article.jobTuple',
+          '.jobs-search__results-list li',
+          '.job-card-container',
+          '[class*="jobTuple"]',
+          '[class*="JobCard"]',
+          '[class*="jobCard"]',
+          'article'
+        ].join(',');
+
+        for (const card of document.querySelectorAll(cardSelectors)) {
+          if (out.length >= 20) break;
+          const link = card.querySelector('a[href*="/job"], a[href*="/jobs/"], a[href*="viewjob"], a.title, h2 a, h3 a') || card.querySelector('a[href^="http"]');
+          if (!link || !link.href) continue;
+          const url = link.href.split('#')[0];
+          if (seen.has(url) || /login|signin|signup/i.test(url)) continue;
+          const titleEl = card.querySelector('h2, h3, .title, a.title, [class*="jobTitle"], [class*="title"]');
+          const title = ((titleEl ? titleEl.innerText : '') || link.innerText || '').trim().split('\n')[0];
+          if (!title || title.length < 3 || title.length > 180) continue;
+          const compEl = card.querySelector('[class*="comp-name"], [class*="company"], [data-testid="company-name"], h4');
+          const locEl = card.querySelector('[class*="loc"], [data-testid="text-location"], [class*="location"]');
+          const dateEl = card.querySelector('time, [datetime], [class*="date"], [class*="posted"], [class*="age"]');
+          seen.add(url);
+          out.push({
+            title,
+            company: (compEl ? compEl.innerText : '').trim().split('\n')[0],
+            location: (locEl ? locEl.innerText : '').trim().split('\n')[0],
+            apply_url: url,
+            posted_raw: dateEl ? (dateEl.getAttribute('datetime') || dateEl.innerText || '').trim() : ''
+          });
+        }
+        return out;
+      }
+    });
+    const res = results && results[0] && results[0].result;
+    return Array.isArray(res) ? res : [];
+  } catch {
+    return [];
+  }
+}
+
 async function syncPortal(portal, buttonEl) {
   if (portal.has_access === false) {
     showToast(portal.locked_reason || `${portal.name} is locked on your plan.`, true);
@@ -183,6 +242,7 @@ async function syncPortal(portal, buttonEl) {
 
   const { status, cookies } = await getPortalCookies(portal);
   const origins = await extractTabLocalStorage(portal);
+  const discoveredJobs = await extractActiveTabJobs(portal);
 
   if (status === "none" && origins.length === 0) {
     if (portal.login_url) chrome.tabs.create({ url: portal.login_url });
@@ -202,7 +262,8 @@ async function syncPortal(portal, buttonEl) {
       body: JSON.stringify({
         platform_key: portal.platform_key,
         source: "extension",
-        storage_state: { cookies, origins }
+        storage_state: { cookies, origins },
+        discovered_jobs: discoveredJobs
       })
     });
 
@@ -218,7 +279,11 @@ async function syncPortal(portal, buttonEl) {
       buttonEl.textContent = "Synced";
       buttonEl.disabled = false;
     }
-    showToast(`${portal.name} synced (${cookies.length} cookies${origins.length ? " + localStorage" : ""}).`);
+    const matchCount = Number(data.jobs_matched_count || 0);
+    const toastMsg = data.discovery_message
+      ? `${portal.name} synced · ${data.discovery_message}`
+      : `${portal.name} synced (${cookies.length} cookies, ${matchCount} matches).`;
+    showToast(toastMsg);
     await renderPortals();
     return true;
   } catch (err) {
@@ -295,7 +360,8 @@ async function renderPortals() {
     } else if (portal.is_connected) {
       const tag = document.createElement("span");
       tag.className = "server-tag";
-      tag.textContent = "Synced";
+      const mCount = Number(portal.matched_jobs_count || 0);
+      tag.textContent = mCount > 0 ? `Synced · ${mCount} jobs` : "Synced";
       nameRow.appendChild(tag);
     }
 

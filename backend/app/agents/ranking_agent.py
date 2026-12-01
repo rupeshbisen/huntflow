@@ -63,12 +63,16 @@ class JobRankingAgent:
         # 3. Title / Target Role Overlap
         role_texts = target_roles + ([headline] if headline else [])
         role_score = 0.0
+        matched_role_tokens: List[str] = []
         if role_texts and title_tokens:
             stop_words = {"and", "or", "the", "for", "with", "at", "in", "of", "to"}
             for rt in role_texts:
                 rt_tokens = _tokenize(rt) - stop_words
                 if not rt_tokens:
                     continue
+                overlap = sorted(title_tokens & rt_tokens)
+                if len(overlap) > len(matched_role_tokens):
+                    matched_role_tokens = overlap
                 specific_tokens = rt_tokens - GENERIC_ROLE_WORDS
                 if specific_tokens:
                     spec_overlap = len(title_tokens & specific_tokens) / len(specific_tokens)
@@ -79,7 +83,7 @@ class JobRankingAgent:
                 role_score = max(role_score, candidate_score)
             role_score = min(role_score, 1.0)
         else:
-            role_score = 0.4
+            role_score = 0.25
 
         # 4. Workplace Preference Alignment
         pref_wp = (profile_data.get("workplace_preference") or "Remote").lower()
@@ -88,23 +92,25 @@ class JobRankingAgent:
 
         # Calibrated weighting: role fit (42%) + skill overlap (38%) + semantic sim (12%) + workplace (8%)
         raw_score = (role_score * 0.42) + (skill_score * 0.38) + (semantic_score * 0.12) + wp_bonus
-        percentage_score = round(max(min(raw_score * 100.0, 99.0), 30.0), 1)
+        percentage_score = round(max(min(raw_score * 100.0, 99.0), 25.0), 1)
 
         reasons: List[str] = []
         if matched_skills:
-            reasons.append(f"Matched profile skills: {', '.join(matched_skills[:5])}.")
-        if role_score >= 0.6:
-            reasons.append("Job title strongly aligns with your target role / headline.")
+            reasons.append(f"Skills matched: {', '.join(matched_skills[:5])}.")
+        if matched_role_tokens:
+            reasons.append(f"Title keywords: {', '.join(matched_role_tokens[:4])}.")
         if pref_wp == job_wp:
-            reasons.append(f"Workplace preference matches ({job_data.get('workplace_type', 'Remote')}).")
-        if cosine_sim > 0.3:
-            reasons.append("Strong semantic alignment with your experience and summary.")
+            reasons.append(f"Workplace: {job_data.get('workplace_type', 'Remote')}.")
+        if not skill_names and not role_texts:
+            reasons.append("Fill Target Roles & Skills in Master Profile for personalized scoring.")
+        elif not reasons:
+            reasons.append(f"Low direct overlap with your skills/roles ({job_data.get('workplace_type', 'Remote')}).")
 
         return {
             "match_score": percentage_score,
             "matched_skills": matched_skills,
             "missing_skills": missing_skills[:5],
-            "reasoning": " ".join(reasons) or "General alignment based on available profile details.",
+            "reasoning": " ".join(reasons),
         }
 
     def _cosine_similarity(self, vec_a: List[float], vec_b: List[float]) -> float:

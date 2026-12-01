@@ -414,6 +414,7 @@ export default function Home() {
                 onScrapeJobs={handleScrapeJobs}
                 scraping={scraping}
                 defaultFreshness={profile?.freshness_preference || "3d"}
+                defaultKeyword={profile?.target_roles?.[0] || profile?.headline || ""}
                 onTriggerHunt={handleTriggerAutomationHunt}
                 recentDiscovered={recentDiscovered}
                 onDismissRecent={() => setRecentDiscovered([])}
@@ -1044,6 +1045,22 @@ export default function Home() {
           onConnect={handleConnectPlatform}
           onDisconnect={handleDisconnectPlatform}
           onSync={handleSyncPlatforms}
+          onFetchPortalJobs={async (platformKey, portalName) => {
+            const kw = profile?.target_roles?.[0] || profile?.headline || "";
+            const res = await API.triggerScrape(kw, platformKey, profile?.freshness_preference || "3d");
+            const [updatedPlatforms, refreshedJobs] = await Promise.all([
+              API.getPlatforms().catch(() => []),
+              API.getJobs().catch(() => []),
+            ]);
+            if (updatedPlatforms.length > 0) setPlatforms(updatedPlatforms);
+            if (refreshedJobs.length > 0) setJobs(refreshedJobs);
+            const matched = res.details?.ingested_jobs || [];
+            if (matched.length > 0) setRecentDiscovered(matched);
+            return {
+              jobs: matched,
+              message: res.message || `Synced jobs from ${portalName}.`,
+            };
+          }}
           onViewMatchedJobs={(matched) => {
             setRecentDiscovered(matched);
             setActiveTab("jobs");

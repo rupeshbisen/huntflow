@@ -33,6 +33,10 @@ interface PlatformModalProps {
   onDisconnect: (platform_key: string) => Promise<void>;
   onSync: () => Promise<void>;
   onRefresh?: () => Promise<void>;
+  onFetchPortalJobs?: (platformKey: string, portalName: string) => Promise<{
+    jobs?: DiscoveredJobSummary[];
+    message?: string;
+  } | void>;
   onViewMatchedJobs?: (jobs: DiscoveredJobSummary[]) => void;
   syncing: boolean;
 }
@@ -49,6 +53,7 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
   onDisconnect,
   onSync,
   onRefresh,
+  onFetchPortalJobs,
   onViewMatchedJobs,
   syncing,
 }) => {
@@ -56,6 +61,7 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
   const [authMode, setAuthMode] = useState<'extension' | 'cookie'>('extension');
   const [cookieVal, setCookieVal] = useState<string>('');
   const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [fetchingKey, setFetchingKey] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [copiedUrl, setCopiedUrl] = useState<boolean>(false);
   const [copiedToken, setCopiedToken] = useState<boolean>(false);
@@ -98,6 +104,22 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
       await onRefresh();
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleFetchPortal = async (p: PlatformConnection) => {
+    if (!onFetchPortalJobs) return;
+    setFetchingKey(p.platform_key);
+    try {
+      const res = await onFetchPortalJobs(p.platform_key, p.name);
+      if (res) {
+        setConnectNotice({
+          message: res.message || `Synced jobs from ${p.name}.`,
+          jobs: res.jobs || [],
+        });
+      }
+    } finally {
+      setFetchingKey(null);
     }
   };
 
@@ -148,6 +170,22 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* 3-Step Portal Sync Flow Guide */}
+        <div className="grid grid-cols-3 gap-2 text-[11px] bg-surface-container-low p-2.5 rounded-xl border border-white/10">
+          <div className="flex items-center gap-1.5 text-on-surface-variant">
+            <span className="w-4 h-4 rounded-full bg-primary/20 text-primary font-mono text-[10px] flex items-center justify-center shrink-0">1</span>
+            <span className="truncate">Connect via Extension or Cookie</span>
+          </div>
+          <div className="flex items-center gap-1.5 text-on-surface-variant">
+            <span className="w-4 h-4 rounded-full bg-primary/20 text-primary font-mono text-[10px] flex items-center justify-center shrink-0">2</span>
+            <span className="truncate">Click Fetch Jobs to match profile</span>
+          </div>
+          <div className="flex items-center gap-1.5 text-on-surface-variant">
+            <span className="w-4 h-4 rounded-full bg-secondary/20 text-secondary font-mono text-[10px] flex items-center justify-center shrink-0">3</span>
+            <span className="truncate">Auto-Apply or Sync Profile</span>
+          </div>
         </div>
 
         {/* Extension Pairing Token Card */}
@@ -283,17 +321,43 @@ export const PlatformModal: React.FC<PlatformModalProps> = ({
                         Plan Locked
                       </span>
                     ) : isPublicAts ? (
-                      <span className="text-[11px] font-mono text-secondary px-2.5 py-1 rounded-lg bg-secondary/10 border border-secondary/30">
-                        Active
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {onFetchPortalJobs && p.supports_scraping !== false && (
+                          <button
+                            type="button"
+                            onClick={() => void handleFetchPortal(p)}
+                            disabled={fetchingKey === p.platform_key}
+                            className="btn-secondary py-1.5 px-2.5 text-xs"
+                          >
+                            <RefreshCw className={`w-3 h-3 text-primary ${fetchingKey === p.platform_key ? 'animate-spin' : ''}`} />
+                            <span>{fetchingKey === p.platform_key ? 'Fetching...' : 'Fetch Jobs'}</span>
+                          </button>
+                        )}
+                        <span className="text-[11px] font-mono text-secondary px-2.5 py-1 rounded-lg bg-secondary/10 border border-secondary/30">
+                          Active
+                        </span>
+                      </div>
                     ) : p.is_connected ? (
-                      <button
-                        type="button"
-                        onClick={() => void onDisconnect(p.platform_key)}
-                        className="btn-secondary py-1.5 px-3 text-xs text-error border-error/30"
-                      >
-                        Disconnect
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {onFetchPortalJobs && p.supports_scraping !== false && (
+                          <button
+                            type="button"
+                            onClick={() => void handleFetchPortal(p)}
+                            disabled={fetchingKey === p.platform_key}
+                            className="btn-primary py-1.5 px-2.5 text-xs"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${fetchingKey === p.platform_key ? 'animate-spin' : ''}`} />
+                            <span>{fetchingKey === p.platform_key ? 'Syncing...' : 'Fetch Jobs'}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void onDisconnect(p.platform_key)}
+                          className="btn-secondary py-1.5 px-3 text-xs text-error border-error/30"
+                        >
+                          Disconnect
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"
