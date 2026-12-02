@@ -121,20 +121,50 @@ class AutonomousAgent:
                 "message": "Portal presented a CAPTCHA verification gate; manual submission required.",
             }
 
-        # 1. Trigger initial Apply button if application form is behind a CTA
-        has_form_inputs = await page.locator("form input[type='email'], form input[type='file']").count() > 0
-        if not has_form_inputs:
+        # 1. Trigger initial Apply button unless an actual application form is already open
+        has_app_form = (
+            await page.locator(
+                "form#application_form, form[action*='apply'], .jobs-easy-apply-modal, "
+                "input[type='file'], input[name*='first_name'], input[name*='resume']"
+            ).count()
+            > 0
+        )
+        if not has_app_form:
             apply_buttons = page.locator(
                 "button.jobs-apply-button, button.apply-button, button:has-text('Easy Apply'), "
-                "button:has-text('Quick Apply'), button:has-text('Apply Now'), a:has-text('Apply for this job')"
+                "button:has-text('Quick Apply'), button:has-text('Apply Now'), "
+                "a:has-text('Apply for this job'), a:has-text('Apply now'), "
+                "a[href*='boards.greenhouse.io'], a[href*='jobs.lever.co'], a[href*='#app']"
             )
-            if await apply_buttons.count() > 0 and await apply_buttons.first.is_visible():
+            btn_count = await apply_buttons.count()
+            for idx in range(min(btn_count, 5)):
+                cand = apply_buttons.nth(idx)
                 try:
-                    log("BOT_ACTION", f"Engaged application CTA on {strategy.name}...")
-                    await apply_buttons.first.click()
-                    await page.wait_for_timeout(2000)
+                    if await cand.is_visible() and await cand.is_enabled():
+                        log("BOT_ACTION", f"Engaged application CTA on {strategy.name}...")
+                        await cand.click(timeout=8000)
+                        try:
+                            await page.wait_for_load_state("domcontentloaded", timeout=6000)
+                        except Exception:
+                            pass
+                        await page.wait_for_timeout(3000)
+                        break
                 except Exception:
-                    pass
+                    continue
+
+        # 1b. If the ATS form is embedded inside a Greenhouse/Lever/Ashby iframe, open the frame URL directly
+        try:
+            ats_iframe = page.locator(
+                "iframe#grnhse_iframe, iframe[src*='greenhouse.io'], iframe[src*='lever.co'], iframe[src*='ashbyhq.com']"
+            ).first
+            if await ats_iframe.count() > 0:
+                iframe_src = await ats_iframe.get_attribute("src")
+                if iframe_src and iframe_src.startswith("http"):
+                    log("BOT_ACTION", f"Detected embedded ATS form iframe; opening {iframe_src}...")
+                    await page.goto(iframe_src, wait_until="domcontentloaded", timeout=25000)
+                    await page.wait_for_timeout(2000)
+        except Exception:
+            pass
 
         # 2. Multi-Step Form Traversal Loop
         max_steps = 5
@@ -161,22 +191,29 @@ class AutonomousAgent:
                 log("INFO", f"Filled {answered} form inputs using Candidate Screening Agent.")
 
             submit_btn = page.locator(
-                "button[aria-label*='Submit application'], button:has-text('Submit Application'), "
-                "button:has-text('Submit application'), button#submit_app, "
-                "button[type='submit']:has-text('Submit'), button:has-text('Send Application'), input[value='Submit Application']"
+                "button[aria-label*='Submit application']:not([disabled]), "
+                "button:has-text('Submit Application'):not([disabled]), "
+                "button:has-text('Submit application'):not([disabled]), "
+                "button#submit_app:not([disabled]), "
+                "button[type='submit']:has-text('Submit'):not([disabled]):not([class*='newsletter']), "
+                "button:has-text('Send Application'):not([disabled]), "
+                "input[value='Submit Application']:not([disabled])"
             ).first
 
-            if await submit_btn.count() > 0 and await submit_btn.is_visible():
+            if await submit_btn.count() > 0 and await submit_btn.is_visible() and await submit_btn.is_enabled():
                 break
 
             next_btn = page.locator(
-                "button[aria-label*='Continue'], button:has-text('Next'), button:has-text('Continue'), "
-                "button:has-text('Save & Continue'), button:has-text('Review')"
+                "button[aria-label*='Continue']:not([disabled]), "
+                "button:has-text('Next'):not([disabled]):not([class*='newsletter']), "
+                "button:has-text('Continue'):not([disabled]):not([class*='newsletter']), "
+                "button:has-text('Save & Continue'):not([disabled]), "
+                "button:has-text('Review'):not([disabled]):not([class*='newsletter'])"
             ).first
 
-            if await next_btn.count() > 0 and await next_btn.is_visible():
+            if await next_btn.count() > 0 and await next_btn.is_visible() and await next_btn.is_enabled():
                 log("BOT_ACTION", "Advancing to next application stage...")
-                await next_btn.click()
+                await next_btn.click(timeout=6000)
                 await page.wait_for_timeout(2500)
                 current_step += 1
             else:

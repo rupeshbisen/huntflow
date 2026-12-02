@@ -248,27 +248,26 @@ async def _run_auto_apply_worker(
                     if match:
                         match.status = "SAVED"
                 else:
-                    app_status = None
+                    app_status = status or "FAILED"
 
-                if app_status:
-                    record = ApplicationRecord(
-                        user_id=user_id,
-                        job_id=job.get("id"),
-                        user_job_match_id=match.id if match else None,
-                        platform=job.get("platform", "Unknown"),
-                        status=app_status,
-                        confirmation_token=result.get("confirmation_token"),
-                        custom_resume_path=result.get("custom_resume_path"),
-                        custom_cover_letter=result.get("custom_cover_letter"),
-                        screening_answers=result.get("screening_answers") or {},
-                        screenshot_url=result.get("screenshot_url"),
-                        timeline=[{
-                            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                            "stage": app_status,
-                            "notes": result.get("message") or f"Processed via {job.get('platform')}",
-                        }],
-                    )
-                    db.add(record)
+                record = ApplicationRecord(
+                    user_id=user_id,
+                    job_id=job.get("id"),
+                    user_job_match_id=match.id if match else None,
+                    platform=job.get("platform", "Unknown"),
+                    status=app_status,
+                    confirmation_token=result.get("confirmation_token"),
+                    custom_resume_path=result.get("custom_resume_path"),
+                    custom_cover_letter=result.get("custom_cover_letter"),
+                    screening_answers=result.get("screening_answers") or {},
+                    screenshot_url=result.get("screenshot_url"),
+                    timeline=[{
+                        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                        "stage": app_status,
+                        "notes": result.get("message") or result.get("error") or f"Processed via {job.get('platform')}",
+                    }],
+                )
+                db.add(record)
                 await db.commit()
         except Exception as db_err:
             broadcast_log("WARN", f"Could not persist application record: {db_err}", user_id=user_id)
