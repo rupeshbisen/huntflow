@@ -16,6 +16,7 @@ import {
   GraduationCap,
   Upload,
   FileText,
+  Pencil,
 } from "lucide-react";
 
 interface ProfileViewProps {
@@ -105,11 +106,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [expRole, setExpRole] = useState("");
   const [expDates, setExpDates] = useState("");
   const [expBullet, setExpBullet] = useState("");
+  const [editingExpIdx, setEditingExpIdx] = useState<number | null>(null);
+  const [editExpRole, setEditExpRole] = useState("");
+  const [editExpCompany, setEditExpCompany] = useState("");
+  const [editExpDates, setEditExpDates] = useState("");
+  const [editExpBullets, setEditExpBullets] = useState("");
 
   const [showAddEdu, setShowAddEdu] = useState(false);
   const [eduSchool, setEduSchool] = useState("");
   const [eduDegree, setEduDegree] = useState("");
   const [eduYear, setEduYear] = useState("");
+  const [editingEduIdx, setEditingEduIdx] = useState<number | null>(null);
+  const [editEduDegree, setEditEduDegree] = useState("");
+  const [editEduSchool, setEditEduSchool] = useState("");
+  const [editEduYear, setEditEduYear] = useState("");
   const [newRoleInput, setNewRoleInput] = useState("");
 
   const handleAddTargetRole = () => {
@@ -269,6 +279,51 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       ...formData,
       education: (formData.education || []).filter((_, i) => i !== index),
     });
+    if (editingEduIdx === index) setEditingEduIdx(null);
+  };
+
+  const handleStartEditExp = (idx: number, exp: CandidateExperience) => {
+    setEditingExpIdx(idx);
+    setEditExpRole(exp.role || "");
+    setEditExpCompany(exp.company || "");
+    setEditExpDates(exp.dates || "");
+    setEditExpBullets((exp.bullets || []).join("\n"));
+  };
+
+  const handleSaveEditExp = (idx: number) => {
+    if (!editExpRole.trim() && !editExpCompany.trim()) return;
+    const bullets = editExpBullets
+      .split("\n")
+      .map((b) => b.trim())
+      .filter(Boolean);
+    const updated = [...(formData.experience || [])];
+    updated[idx] = {
+      role: editExpRole.trim(),
+      company: editExpCompany.trim(),
+      dates: editExpDates.trim(),
+      bullets,
+    };
+    setFormData({ ...formData, experience: updated });
+    setEditingExpIdx(null);
+  };
+
+  const handleStartEditEdu = (idx: number, edu: CandidateEducation) => {
+    setEditingEduIdx(idx);
+    setEditEduDegree(edu.degree || "");
+    setEditEduSchool(edu.school || "");
+    setEditEduYear(edu.year || "");
+  };
+
+  const handleSaveEditEdu = (idx: number) => {
+    if (!editEduDegree.trim() && !editEduSchool.trim()) return;
+    const updated = [...(formData.education || [])];
+    updated[idx] = {
+      degree: editEduDegree.trim(),
+      school: editEduSchool.trim(),
+      year: editEduYear.trim(),
+    };
+    setFormData({ ...formData, education: updated });
+    setEditingEduIdx(null);
   };
 
   const isNewProfile = !profile || !profile.full_name;
@@ -898,28 +953,99 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {(formData.experience || []).map((exp, idx) => (
                 <div
                   key={idx}
-                  className="bg-input-base border border-tertiary-accent/40 p-4 rounded-2xl flex items-start justify-between gap-3 group"
+                  className="bg-input-base border border-tertiary-accent/40 p-4 rounded-2xl group"
                 >
-                  <div>
-                    <div className="font-semibold text-sm text-on-surface">
-                      {exp.role} <span className="text-primary-container">@{exp.company}</span>
+                  {editingExpIdx === idx ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <input
+                          type="text"
+                          placeholder="Role / Title"
+                          value={editExpRole}
+                          onChange={(e) => setEditExpRole(e.target.value)}
+                          className="input-luxury text-xs"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Company"
+                          value={editExpCompany}
+                          onChange={(e) => setEditExpCompany(e.target.value)}
+                          className="input-luxury text-xs"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Dates (e.g. 2022 - Present)"
+                          value={editExpDates}
+                          onChange={(e) => setEditExpDates(e.target.value)}
+                          className="input-luxury text-xs"
+                        />
+                      </div>
+                      <textarea
+                        rows={3}
+                        placeholder="Key achievements (one bullet per line)..."
+                        value={editExpBullets}
+                        onChange={(e) => setEditExpBullets(e.target.value)}
+                        className="w-full input-luxury-rounded text-xs"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingExpIdx(null)}
+                          className="btn-secondary py-1.5 px-3 text-xs"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSaveEditExp(idx)}
+                          className="btn-primary py-1.5 px-4 text-xs"
+                        >
+                          Save Role
+                        </button>
+                      </div>
                     </div>
-                    <div className="font-label-sm text-outline mt-0.5">{exp.dates}</div>
-                    {exp.bullets?.length > 0 && (
-                      <ul className="mt-2 space-y-1 text-xs text-on-surface-variant list-disc list-inside">
-                        {exp.bullets.map((b, bi) => (
-                          <li key={bi}>{b}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveExperience(idx)}
-                    className="opacity-0 group-hover:opacity-100 p-1 text-outline hover:text-error transition-all cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  ) : (
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="font-semibold text-sm text-on-surface">
+                          {exp.role}{" "}
+                          {exp.company && (
+                            <span className="text-primary-container">
+                              @{exp.company}
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-label-sm text-outline mt-0.5">
+                          {exp.dates}
+                        </div>
+                        {exp.bullets?.length > 0 && (
+                          <ul className="mt-2 space-y-1 text-xs text-on-surface-variant list-disc list-inside">
+                            {exp.bullets.map((b, bi) => (
+                              <li key={bi}>{b}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditExp(idx, exp)}
+                          className="p-1.5 rounded-lg text-outline hover:text-primary hover:bg-white/5 transition-all cursor-pointer"
+                          title="Edit experience"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExperience(idx)}
+                          className="p-1.5 rounded-lg text-outline hover:text-error hover:bg-white/5 transition-all cursor-pointer"
+                          title="Remove experience"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
               {(!formData.experience || formData.experience.length === 0) && (
@@ -986,19 +1112,74 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {(formData.education || []).map((edu, idx) => (
                 <div
                   key={idx}
-                  className="bg-input-base border border-tertiary-accent/40 p-3.5 rounded-2xl flex items-center justify-between group"
+                  className="bg-input-base border border-tertiary-accent/40 p-3.5 rounded-2xl group"
                 >
-                  <div>
-                    <div className="font-semibold text-xs text-on-surface">{edu.degree}</div>
-                    <div className="text-xs text-outline">{edu.school} {edu.year ? `(${edu.year})` : ""}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveEducation(idx)}
-                    className="opacity-0 group-hover:opacity-100 p-1 text-outline hover:text-error transition-all cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {editingEduIdx === idx ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-center">
+                      <input
+                        type="text"
+                        placeholder="Degree"
+                        value={editEduDegree}
+                        onChange={(e) => setEditEduDegree(e.target.value)}
+                        className="sm:col-span-2 input-luxury text-xs"
+                      />
+                      <input
+                        type="text"
+                        placeholder="School / University"
+                        value={editEduSchool}
+                        onChange={(e) => setEditEduSchool(e.target.value)}
+                        className="input-luxury text-xs"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          placeholder="Year"
+                          value={editEduYear}
+                          onChange={(e) => setEditEduYear(e.target.value)}
+                          className="w-full input-luxury text-xs font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSaveEditEdu(idx)}
+                          className="btn-primary py-1.5 px-2.5 text-xs"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingEduIdx(null)}
+                          className="btn-secondary py-1.5 px-2.5 text-xs"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-xs text-on-surface">{edu.degree}</div>
+                        <div className="text-xs text-outline">{edu.school} {edu.year ? `(${edu.year})` : ""}</div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditEdu(idx, edu)}
+                          className="p-1.5 rounded-lg text-outline hover:text-primary hover:bg-white/5 transition-all cursor-pointer"
+                          title="Edit education"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveEducation(idx)}
+                          className="p-1.5 rounded-lg text-outline hover:text-error hover:bg-white/5 transition-all cursor-pointer"
+                          title="Remove education"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
