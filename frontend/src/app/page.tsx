@@ -225,21 +225,17 @@ export default function Home() {
   };
 
   const handleSaveProfile = async (updated: CandidateProfile) => {
-    try {
-      const res = await API.updateProfile(updated);
-      if (res.profile) setProfile(res.profile);
-      if (res.ingested_jobs?.length) {
-        setRecentDiscovered(res.ingested_jobs);
-      }
-      const [refreshedJobs, refreshedAnalytics] = await Promise.all([
-        API.getJobs(),
-        API.getAnalytics(),
-      ]);
-      setJobs(refreshedJobs);
-      setAnalytics(refreshedAnalytics);
-    } catch (err) {
-      console.error("Failed to update profile:", err);
+    const res = await API.updateProfile(updated);
+    if (res.profile) setProfile(res.profile);
+    if (res.ingested_jobs?.length) {
+      setRecentDiscovered(res.ingested_jobs);
     }
+    const [refreshedJobs, refreshedAnalytics] = await Promise.all([
+      API.getJobs().catch(() => []),
+      API.getAnalytics().catch(() => null),
+    ]);
+    if (refreshedJobs.length > 0) setJobs(refreshedJobs);
+    if (refreshedAnalytics) setAnalytics(refreshedAnalytics);
   };
 
   const handleTabChange = (tab: AppTab) => {

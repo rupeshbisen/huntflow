@@ -252,6 +252,28 @@ export const API = {
       ingested_jobs?: DiscoveredJobSummary[];
     }>('/v1/profile', profile),
 
+  parseResume: async (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    const token = getAuthToken();
+    const res = await fetch(`${BASE_URL}/v1/profile/parse-resume`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiError(data.detail || `Resume parse failed (HTTP ${res.status})`, res.status);
+    }
+    return data as {
+      success: boolean;
+      filename: string;
+      chars_extracted: number;
+      resume_master_path: string;
+      parsed: Partial<CandidateProfile>;
+    };
+  },
+
   getPlatforms: () =>
     get<PlatformConnection[]>('/v1/profile/platforms'),
 

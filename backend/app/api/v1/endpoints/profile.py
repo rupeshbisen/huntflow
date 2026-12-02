@@ -1,12 +1,14 @@
 import datetime
+import os
 from typing import Any, Dict, List
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from backend.app.agents.embedding_engine import embedding_engine
 from backend.app.agents.ranking_agent import ranking_agent
+from backend.app.agents.resume_parser import extract_text_from_resume, parse_resume_text
 from backend.app.automation.job_ingestor import job_ingestor
 from backend.app.automation.portal_sync_engine import sync_master_profile_to_portals
 from backend.app.automation.session_store import session_store
@@ -79,7 +81,7 @@ async def update_profile(
         db.add(profile)
     else:
         for k, v in data.items():
-            if hasattr(profile, k) and k not in ("id", "user_id", "created_at"):
+            if hasattr(profile, k) and k not in ("id", "user_id", "created_at", "updated_at", "embedding"):
                 setattr(profile, k, v)
 
     skills_str = " ".join(extract_skill_names(profile.skills))
@@ -143,6 +145,55 @@ async def update_profile(
         "scrape_triggered": scrape_triggered,
         "jobs_ingested": jobs_ingested,
         "ingested_jobs": ingested_jobs,
+    }
+
+
+@router.post("/parse-resume")
+async def parse_resume_upload(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Extract structured Master Profile fields from an uploaded PDF, DOCX, or TXT resume."""
+    filename = file.filename or "resume.pdf"
+    ext = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
+    if ext not in (".pdf", ".docx", ".txt", ".md"):
+        raise HTTPException(status_code=400, detail="Unsupported file type. Upload a PDF, DOCX, or TXT resume.")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded resume file is empty.")
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Resume file exceeds 10 MB limit.")
+
+    try:
+        text = extract_text_from_resume(filename, content)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read resume file: {exc}")
+
+    if len(text.strip()) < 20:
+        raise HTTPException(status_code=400, detail="Could not extract readable text from this resume (if scanned image PDF, upload DOCX/TXT or searchable PDF).")
+
+    parsed = await parse_resume_text(text)
+
+    upload_dir = os.path.join(os.getcwd(), "uploads", current_user.id)
+    os.makedirs(upload_dir, exist_ok=True)
+    master_path = os.path.join(upload_dir, f"master_resume{ext}")
+    with open(master_path, "wb") as f:
+        f.write(content)
+
+    prof_res = await db.execute(select(CandidateProfile).filter(CandidateProfile.user_id == current_user.id))
+    profile = prof_res.scalars().first()
+    if profile:
+        profile.resume_master_path = master_path
+        await db.commit()
+
+    return {
+        "success": True,
+        "filename": filename,
+        "chars_extracted": len(text),
+        "resume_master_path": master_path,
+        "parsed": parsed,
     }
 
 

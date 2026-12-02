@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { CandidateProfile, CandidateSkill, CandidateExperience, CandidateEducation } from "../types";
+import { API } from "../services/api";
 import {
   User,
   Briefcase,
@@ -13,11 +14,13 @@ import {
   Globe,
   Link2,
   GraduationCap,
+  Upload,
+  FileText,
 } from "lucide-react";
 
 interface ProfileViewProps {
   profile: CandidateProfile | null;
-  onSaveProfile: (profile: CandidateProfile) => void;
+  onSaveProfile: (profile: CandidateProfile) => Promise<void> | void;
   onOpenPlatformModal?: () => void;
 }
 
@@ -88,6 +91,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     };
   });
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [parsingResume, setParsingResume] = useState(false);
+  const [resumeNotice, setResumeNotice] = useState<string | null>(null);
+  const resumeInputRef = useRef<HTMLInputElement>(null);
   const [newSkillName, setNewSkillName] = useState("");
   const [newSkillYears, setNewSkillYears] = useState(3);
   const [showAddSkill, setShowAddSkill] = useState(false);
@@ -121,11 +129,71 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleResumeUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setParsingResume(true);
+    setSaveError(null);
+    setResumeNotice(null);
+    try {
+      const res = await API.parseResume(file);
+      const p = res.parsed || {};
+      setFormData((prev) => ({
+        ...prev,
+        full_name: p.full_name || prev.full_name,
+        email: p.email || prev.email,
+        phone: p.phone || prev.phone,
+        location: p.location || prev.location,
+        headline: p.headline || prev.headline,
+        summary: p.summary || prev.summary,
+        linkedin_url: p.linkedin_url || prev.linkedin_url,
+        github_url: p.github_url || prev.github_url,
+        portfolio_url: p.portfolio_url || prev.portfolio_url,
+        skills: p.skills && p.skills.length > 0 ? p.skills : prev.skills,
+        target_roles:
+          p.target_roles && p.target_roles.length > 0
+            ? p.target_roles
+            : prev.target_roles,
+        experience:
+          p.experience && p.experience.length > 0
+            ? p.experience
+            : prev.experience,
+        education:
+          p.education && p.education.length > 0 ? p.education : prev.education,
+      }));
+      setResumeNotice(
+        `Auto-filled from ${res.filename} (${res.chars_extracted} chars). Review your details and click Save Master Profile.`,
+      );
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Failed to parse resume.",
+      );
+    } finally {
+      setParsingResume(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveProfile(formData);
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3000);
+    setSaving(true);
+    setSaveError(null);
+    setSavedSuccess(false);
+    try {
+      const cleaned = { ...formData } as Record<string, unknown>;
+      delete cleaned.id;
+      delete cleaned.user_id;
+      delete cleaned.created_at;
+      delete cleaned.updated_at;
+      delete cleaned.embedding;
+      await onSaveProfile(cleaned as unknown as CandidateProfile);
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 3000);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Failed to save Master Profile.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleAddSkill = () => {
@@ -233,7 +301,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            ref={resumeInputRef}
+            type="file"
+            accept=".pdf,.docx,.txt,.md"
+            onChange={(e) => void handleResumeUpload(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={parsingResume}
+            onClick={() => resumeInputRef.current?.click()}
+            className="btn-secondary border-primary/40 text-primary disabled:opacity-60"
+            title="Upload PDF, DOCX, or TXT resume to auto-fill Master Profile"
+          >
+            <Upload className={`w-4 h-4 ${parsingResume ? "animate-bounce" : ""}`} />
+            <span>{parsingResume ? "Parsing Resume..." : "Auto-Fill from Resume"}</span>
+          </button>
+
           {onOpenPlatformModal && (
             <button
               type="button"
@@ -245,14 +331,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           )}
 
-          <button type="submit" className="btn-primary">
+          <button type="submit" disabled={saving} className="btn-primary disabled:opacity-60">
             <Save className="w-4 h-4" />
             <span>
-              {savedSuccess ? "Saved to Vector DB!" : "Save Master Profile"}
+              {saving
+                ? "Saving..."
+                : savedSuccess
+                  ? "Saved to Vector DB!"
+                  : "Save Master Profile"}
             </span>
           </button>
         </div>
       </div>
+
+      {resumeNotice && (
+        <div className="p-3.5 rounded-xl bg-secondary/10 border border-secondary/35 text-xs text-secondary flex items-center gap-2">
+          <FileText className="w-4 h-4 shrink-0" />
+          <span>{resumeNotice}</span>
+        </div>
+      )}
+
+      {saveError && (
+        <div className="p-3.5 rounded-xl bg-error-container/30 border border-error/40 text-xs text-error">
+          {saveError}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Personal Info, Links & Directives */}
