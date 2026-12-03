@@ -124,22 +124,25 @@ class CandidateScreeningAgent:
             reasoning.append(f"Derived from master profile: requires_sponsorship = {req}.")
 
         # 3. COMPENSATION & SALARY
-        elif any(k in q_lower for k in ["salary", "compensation", "desired pay", "rate", "annual pay", "expected compensation"]):
+        elif any(k in q_lower for k in ["salary", "compensation", "desired pay", "rate", "annual pay", "expected compensation", "ctc", "pay expectation"]):
             category = "COMPENSATION"
-            min_sal = profile.get("min_salary", 130000)
-            target_sal = profile.get("target_salary", 160000)
-            currency = profile.get("salary_currency", "USD")
-            
-            if field_type == "number" or (options and any(opt.replace('$', '').replace(',', '').isdigit() for opt in options)):
+            min_sal = int(profile.get("min_salary") or 0)
+            target_sal = int(profile.get("target_salary") or min_sal or 0)
+            currency = (profile.get("salary_currency") or "USD").upper()
+            if target_sal <= 0:
+                answer = ""
+            elif field_type == "number" or (options and any(opt.replace('$', '').replace(',', '').strip().isdigit() for opt in options)):
                 answer = str(target_sal)
+            elif "current" in q_lower and min_sal > 0:
+                answer = f"{min_sal:,} {currency}"
             else:
-                answer = f"${min_sal:,} - ${target_sal:,} {currency}"
-            reasoning.append(f"Derived compensation expectation from candidate directives (${target_sal:,} {currency}).")
+                answer = f"{target_sal:,} {currency}" if min_sal <= 0 else f"{min_sal:,} - {target_sal:,} {currency}"
+            reasoning.append(f"Derived compensation from candidate profile ({answer or 'not specified'}).")
 
         # 4. NOTICE PERIOD & START DATE
-        elif any(k in q_lower for k in ["notice period", "start date", "how soon", "available to start", "earliest start"]):
+        elif any(k in q_lower for k in ["notice period", "start date", "how soon", "available to start", "earliest start", "joining"]):
             category = "AVAILABILITY"
-            notice = profile.get("notice_period", "2 weeks")
+            notice = (profile.get("notice_period") or "2 weeks").strip()
             if "date" in q_lower or field_type == "date":
                 start_dt = datetime.date.today() + datetime.timedelta(days=14)
                 answer = start_dt.strftime("%Y-%m-%d")
@@ -147,40 +150,64 @@ class CandidateScreeningAgent:
                 answer = self._match_option(notice, options, field_type)
             reasoning.append(f"Candidate availability: {notice}.")
 
-        # 5. YEARS OF EXPERIENCE IN A TECH/TOOL
-        elif any(k in q_lower for k in ["how many years", "years of experience", "years have you"]):
+        # 5. YEARS OF EXPERIENCE IN A TECH/TOOL OR OVERALL
+        elif any(k in q_lower for k in ["how many years", "years of experience", "years have you", "total experience", "work experience"]):
             category = "TECH_TENURE"
             matched_skill = None
             for s in skills:
                 skill_name = s.get("name", "") if isinstance(s, dict) else str(s)
-                if skill_name.lower() in q_lower:
+                if skill_name and skill_name.lower() in q_lower:
                     matched_skill = s
                     break
 
-            years = 4
-            if matched_skill and isinstance(matched_skill, dict):
-                years = matched_skill.get("years", 4)
-            elif "total" in q_lower or "overall" in q_lower:
-                years = len(experiences) * 2 + 2
+            skill_years = [int(s.get("years", 0)) for s in skills if isinstance(s, dict) and s.get("years")]
+            years = max(skill_years) if skill_years else max(len(experiences) * 2, 2)
+            if matched_skill and isinstance(matched_skill, dict) and matched_skill.get("years"):
+                years = int(matched_skill["years"])
 
             if field_type == "number" or not options:
                 answer = str(years)
             else:
                 answer = self._match_numeric_range(years, options)
-            reasoning.append(f"Calculated {years} years of verified tenure for detected technical capability.")
+            reasoning.append(f"Calculated {years} years from profile skills/experience.")
 
-        # 6. MOTIVATION / "WHY OUR COMPANY?"
-        elif any(k in q_lower for k in ["why do you want", "why are you interested", "why this company", "what excites you"]):
+        # 5b. CURRENT COMPANY / CURRENT ROLE / EDUCATION
+        elif any(k in q_lower for k in ["current company", "employer", "most recent company", "organization"]):
+            category = "EXPERIENCE"
+            latest_exp = experiences[0] if experiences and isinstance(experiences[0], dict) else {}
+            answer = str(latest_exp.get("company") or "")
+            reasoning.append("Derived latest company from Master Profile experience.")
+        elif any(k in q_lower for k in ["current title", "current role", "job title", "most recent title"]):
+            category = "EXPERIENCE"
+            latest_exp = experiences[0] if experiences and isinstance(experiences[0], dict) else {}
+            answer = str(latest_exp.get("role") or (profile.get("headline") or "").split("|")[0].strip())
+            reasoning.append("Derived current/latest role from Master Profile.")
+        elif any(k in q_lower for k in ["university", "college", "school", "institution"]):
+            category = "EDUCATION"
+            edu_list = profile.get("education") or []
+            latest_edu = edu_list[0] if edu_list and isinstance(edu_list[0], dict) else {}
+            answer = str(latest_edu.get("school") or "")
+            reasoning.append("Derived school from Master Profile education.")
+        elif any(k in q_lower for k in ["degree", "qualification", "education level", "highest education"]):
+            category = "EDUCATION"
+            edu_list = profile.get("education") or []
+            latest_edu = edu_list[0] if edu_list and isinstance(edu_list[0], dict) else {}
+            deg = str(latest_edu.get("degree") or "Bachelor's")
+            answer = self._match_option(deg, options, field_type)
+            reasoning.append("Derived degree from Master Profile education.")
+
+        # 6. MOTIVATION / "WHY OUR COMPANY?" / COVER LETTER / ADDITIONAL INFO
+        elif any(k in q_lower for k in ["why do you want", "why are you interested", "why this company", "what excites you", "cover letter", "tell us about yourself", "additional information"]):
             category = "MOTIVATION"
-            company = job_context.get("company", "your organization")
-            role = job_context.get("title", "this position")
-            top_skills = extract_skill_names(skills, limit=3)
+            company = job_context.get("company") or "your organization"
+            role = job_context.get("title") or "this position"
+            top_skills = extract_skill_names(skills, limit=4)
+            skills_phrase = ", ".join(top_skills) if top_skills else "modern software engineering"
             answer = (
-                f"I am excited to apply for {role} at {company}. With deep hands-on expertise in "
-                f"{', '.join(top_skills)}, I have consistently built resilient, scalable systems that directly impact "
-                f"business metrics. I admire {company}'s engineering focus and look forward to contributing immediately."
+                f"I am excited to apply for {role} at {company}. With hands-on experience in "
+                f"{skills_phrase}, I build reliable, scalable products and look forward to contributing to {company}."
             )
-            reasoning.append(f"Generated tailored company alignment narrative referencing top skills and {company}.")
+            reasoning.append(f"Generated tailored alignment response referencing {skills_phrase}.")
 
         # 7. EEO / DEMOGRAPHICS
         elif any(k in q_lower for k in ["gender", "race", "ethnicity", "veteran", "disability"]):
@@ -218,24 +245,30 @@ class CandidateScreeningAgent:
             reasoning.append("Derived portfolio/website URL from profile.")
 
         # 10. RELOCATION / REMOTE / HYBRID / REFERRAL / YES-NO SELECTS
-        elif any(k in q_lower for k in ["relocate", "commute", "in-office", "hybrid", "onsite", "18 years", "background check"]):
+        elif any(k in q_lower for k in ["previously worked", "former employee", "worked for", "relative", "family member", "government", "non-compete", "conflict of interest"]):
+            category = "COMPLIANCE"
+            answer = self._match_option("No", options, field_type)
+            reasoning.append("Confirmed standard non-conflict response (No).")
+        elif any(k in q_lower for k in ["relocate", "commute", "in-office", "hybrid", "onsite", "18 years", "background check", "agree", "acknowledge", "consent"]):
             category = "LOGISTICS"
             answer = self._match_option("Yes", options, field_type)
             reasoning.append("Confirmed standard eligibility/flexibility.")
-        elif "how did you hear" in q_lower or "referral" in q_lower:
+        elif "how did you hear" in q_lower or "referral" in q_lower or "source" in q_lower:
             category = "SOURCE"
             answer = self._match_option("Job Board", options, field_type) or "Company Career Page"
             reasoning.append("Provided application source.")
 
-        # DEFAULT GENERAL RESPONSE
+        # DEFAULT GENERAL RESPONSE (never paste long summary into unknown short fields)
         else:
             category = "GENERAL"
             if options:
-                answer = options[0]
-            else:
+                answer = self._match_option("Yes", options, field_type)
+            elif field_type == "textarea":
                 summary = (profile.get("summary") or profile.get("headline") or "").strip()
-                answer = summary[:200] if summary else ""
-            reasoning.append("Synthesized response from candidate professional summary.")
+                answer = summary[:350] if summary else ""
+            else:
+                answer = ""
+            reasoning.append("Skipped pasting bio into unmapped short input to avoid inaccurate fill.")
 
         return {
             "question": question,
@@ -248,11 +281,16 @@ class CandidateScreeningAgent:
     def _match_option(self, target: str, options: List[str], field_type: str) -> str:
         if not options:
             return target
+        valid_opts = [
+            o for o in options
+            if o.strip() and not any(ph in o.lower() for ph in ("select...", "select an option", "please select", "choose", "--"))
+        ]
+        pool = valid_opts or options
         target_l = target.lower()
-        for opt in options:
+        for opt in pool:
             if target_l in opt.lower() or opt.lower() in target_l:
                 return opt
-        return options[0]
+        return pool[0]
 
     def _match_numeric_range(self, years: int, options: List[str]) -> str:
         for opt in options:

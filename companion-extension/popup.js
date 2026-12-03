@@ -466,44 +466,67 @@ fillFormBtn.addEventListener("click", async () => {
   fillFormBtn.disabled = true;
   fillFormBtn.textContent = "Filling...";
   try {
-    // 1. Collect form questions from active tab
+    // 1. Collect form questions + full label context from active tab
     const scanRes = await chrome.scripting.executeScript({
       target: { tabId: tab.id, allFrames: true },
       func: () => {
+        const findLabelText = (el) => {
+          if (el.id) {
+            const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+            if (lbl && lbl.innerText.trim()) return lbl.innerText.trim();
+          }
+          const labelledBy = el.getAttribute("aria-labelledby");
+          if (labelledBy) {
+            const txt = labelledBy
+              .split(/\s+/)
+              .map((id) => document.getElementById(id)?.innerText?.trim() || "")
+              .filter(Boolean)
+              .join(" ");
+            if (txt) return txt;
+          }
+          let cur = el.parentElement;
+          for (let depth = 0; depth < 4 && cur; depth++) {
+            const lbl = cur.querySelector("label, legend, [class*='label'], [class*='question']");
+            if (lbl && lbl.innerText.trim() && lbl.innerText.trim().length < 220) {
+              return lbl.innerText.trim();
+            }
+            cur = cur.parentElement;
+          }
+          return el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("name") || "";
+        };
+
         const questions = [];
         const fields = document.querySelectorAll("input, textarea, select");
         let idx = 0;
         for (const el of fields) {
           const type = (el.getAttribute("type") || el.tagName).toLowerCase();
-          if (["hidden", "submit", "button", "file", "checkbox", "radio"].includes(type)) continue;
-          let label = "";
-          if (el.id) {
-            const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-            if (lbl) label = lbl.innerText.trim();
-          }
-          if (!label) {
-            const wrap = el.closest("div, fieldset, .field, .form-group");
-            const lbl = wrap && wrap.querySelector("label, legend");
-            if (lbl) label = lbl.innerText.trim();
-          }
-          label = label || el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("name") || "";
+          if (["hidden", "submit", "button", "file", "checkbox", "radio", "search"].includes(type)) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) continue;
+
+          const label = findLabelText(el).replace(/\s+/g, " ").trim();
           if (!label) continue;
           const qid = `q_${idx++}`;
           el.dataset.hfQid = qid;
+          el.dataset.hfLabel = label.slice(0, 200);
           const options = el.tagName === "SELECT"
             ? Array.from(el.options).map((o) => (o.textContent || "").trim()).filter(Boolean)
             : null;
           questions.push({ id: qid, label: label.slice(0, 200), field_type: type, options });
         }
-        return { title: document.title || "", questions };
+        const h1 = document.querySelector("h1")?.innerText?.trim() || "";
+        const siteName = document.querySelector("meta[property='og:site_name']")?.getAttribute("content") || "";
+        return { title: h1 || document.title || "", company: siteName, questions };
       }
     });
 
     const allQuestions = [];
     let pageTitle = tab.title || "";
+    let pageCompany = "";
     for (const frameRes of scanRes || []) {
       if (frameRes && frameRes.result) {
         if (frameRes.result.title) pageTitle = frameRes.result.title;
+        if (frameRes.result.company) pageCompany = frameRes.result.company;
         if (Array.isArray(frameRes.result.questions)) {
           allQuestions.push(...frameRes.result.questions);
         }
@@ -513,7 +536,12 @@ fillFormBtn.addEventListener("click", async () => {
     const res = await fetch(`${getApiBase()}/api/v1/profile/autofill-payload`, {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ page_url: tab.url || "", title: pageTitle, questions: allQuestions })
+      body: JSON.stringify({
+        page_url: tab.url || "",
+        title: pageTitle,
+        company: pageCompany,
+        questions: allQuestions
+      })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
@@ -541,46 +569,53 @@ fillFormBtn.addEventListener("click", async () => {
         };
 
         let filled = 0;
-        const mappings = [
+        const directMappings = [
           [["first_name", "firstname", "first name", "given-name"], prof.first_name],
           [["last_name", "lastname", "last name", "family-name"], prof.last_name],
-          [["full_name", "fullname", "full name", "candidate_name"], prof.full_name],
           [["email", "e-mail"], prof.email],
           [["phone", "mobile", "telephone"], prof.phone],
           [["linkedin"], prof.linkedin_url],
           [["github"], prof.github_url],
-          [["portfolio", "website"], prof.portfolio_url],
-          [["city", "location"], prof.city || prof.location]
+          [["portfolio", "personal website"], prof.portfolio_url]
         ];
 
         for (const el of document.querySelectorAll("input, textarea, select")) {
           const type = (el.getAttribute("type") || el.tagName).toLowerCase();
-          if (["hidden", "submit", "button", "file", "checkbox", "radio"].includes(type)) continue;
+          if (["hidden", "submit", "button", "file", "checkbox", "radio", "search"].includes(type)) continue;
           if (el.value && el.tagName !== "SELECT") continue;
 
           const qid = el.dataset.hfQid;
+          const labelText = (el.dataset.hfLabel || "").toLowerCase();
           const desc = [
+            labelText,
             el.getAttribute("name") || "",
             el.getAttribute("id") || "",
             el.getAttribute("placeholder") || "",
             el.getAttribute("aria-label") || ""
           ].join(" ").toLowerCase();
 
-          let matchedVal = "";
-          for (const [keys, val] of mappings) {
-            if (keys.some((k) => desc.includes(k)) && val) {
-              matchedVal = val;
-              break;
+          // Always prefer analyzed answer for screening questions; only use direct contact mapping for clear personal contact fields
+          let matchedVal = (qid && answers[qid]) ? answers[qid] : "";
+          if (!matchedVal) {
+            for (const [keys, val] of directMappings) {
+              if (keys.some((k) => desc.includes(k)) && val) {
+                matchedVal = val;
+                break;
+              }
             }
           }
-          if (!matchedVal && qid && answers[qid]) {
-            matchedVal = answers[qid];
+          if (!matchedVal && /^(full\s*name|your\s*name|candidate\s*name)$/i.test(labelText.replace(/\*/g, "").trim())) {
+            matchedVal = prof.full_name || "";
           }
           if (matchedVal) {
             if (el.tagName === "SELECT") {
-              const targetOpt = Array.from(el.options).find((o) =>
-                (o.textContent || "").toLowerCase().includes(matchedVal.toLowerCase())
-              );
+              const targetOpt = Array.from(el.options).find((o) => {
+                const txt = (o.textContent || "").trim().toLowerCase();
+                return txt && txt === matchedVal.toLowerCase();
+              }) || Array.from(el.options).find((o) => {
+                const txt = (o.textContent || "").trim().toLowerCase();
+                return txt && !/^(select|choose|--|please)/i.test(txt) && txt.includes(matchedVal.toLowerCase());
+              });
               if (targetOpt && setNativeVal(el, targetOpt.value)) filled += 1;
             } else if (setNativeVal(el, matchedVal)) {
               filled += 1;
