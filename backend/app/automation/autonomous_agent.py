@@ -285,11 +285,32 @@ class AutonomousAgent:
                 "screenshot_url": screenshot_path,
             }
 
-        log("WARN", f"Clicked submit on {job.get('company')}, but confirmation could not be verified automatically.")
+        if any(tok in body_text for tok in ("verification code", "security code", "enter the code")):
+            log("WARN", f"{job.get('company')} requested an email verification code after Submit.")
+            return {
+                "success": False,
+                "status": "SUBMIT_UNCONFIRMED",
+                "message": "Portal requested an email verification code to finalize submission.",
+                "screening_answers": screening_qa,
+                "screenshot_url": screenshot_path,
+            }
+
+        err_texts: list[str] = []
+        try:
+            err_loc = page.locator(".field-error, [class*='error-message'], [aria-invalid='true']")
+            for ei in range(min(await err_loc.count(), 3)):
+                t = (await err_loc.nth(ei).inner_text()).strip()
+                if t:
+                    err_texts.append(t[:80])
+        except Exception:
+            pass
+        err_hint = f" Validation: {'; '.join(err_texts)}" if err_texts else ""
+
+        log("WARN", f"Clicked submit on {job.get('company')}, awaiting confirmation.{err_hint}")
         return {
             "success": False,
             "status": "SUBMIT_UNCONFIRMED",
-            "message": "Submit clicked, but validation errors or CAPTCHA prevented confirmation. Check screenshot.",
+            "message": f"Submit clicked, but validation errors or CAPTCHA prevented confirmation.{err_hint}",
             "screening_answers": screening_qa,
             "screenshot_url": screenshot_path,
         }
@@ -352,7 +373,7 @@ class AutonomousAgent:
                 continue
 
             q_lower = q_text.lower()
-            if any(k in q_lower for k in ["first name", "last name", "email", "phone", "resume", "cv"]):
+            if any(k in q_lower for k in ["first name", "last name", "email", "phone", "resume", "cv", "select language", "language"]):
                 continue
 
             # Format salary in LPA only when user currency is INR
@@ -372,15 +393,28 @@ class AutonomousAgent:
             target_input = container.locator("input[type='text'], textarea, input[type='number']").first
             if await target_input.count() > 0 and await target_input.is_visible() and await target_input.input_value() == "":
                 await target_input.fill(answer_val)
+                # Handle React-Select / Greenhouse autocomplete dropdowns
+                try:
+                    role_attr = (await target_input.get_attribute("role") or "").lower()
+                    aria_auto = (await target_input.get_attribute("aria-autocomplete") or "").lower()
+                    if role_attr == "combobox" or aria_auto in ("list", "both"):
+                        await page.wait_for_timeout(700)
+                        opt = page.locator("[role='option'], .select__option").first
+                        if await opt.count() > 0 and await opt.is_visible():
+                            await opt.click(timeout=3000)
+                except Exception:
+                    pass
                 screening_qa[q_text] = answer_val
                 answered_count += 1
                 log("SCREENING_QA", f"Answered '{q_text[:30]}...' -> {answer_val[:25]}")
 
             target_select = container.locator("select").first
             if await target_select.count() > 0 and await target_select.is_visible():
-                options_loc = target_select.locator("option")
-                opt_count = await options_loc.count()
-                options_list = [await options_loc.nth(j).inner_text() for j in range(opt_count)]
+                options_list = await target_select.evaluate(
+                    "el => Array.from(el.options).map(o => (o.textContent || '').trim()).filter(Boolean)"
+                )
+                if not options_list:
+                    continue
                 ans_data = await screening_agent.answer_question(
                     question=q_text,
                     field_type="select",

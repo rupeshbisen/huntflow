@@ -276,7 +276,6 @@ export default function Home() {
   };
 
   const handleAutoApplyBatch = async (jobIds: string[], reviewMode: boolean = false) => {
-    if (!jobIds.length) return;
     handleTabChange("telemetry");
     try {
       await API.startAutoApply(jobIds, reviewMode);
@@ -405,7 +404,7 @@ export default function Home() {
                 jobs={jobs}
                 platforms={platforms}
                 onAutoApply={handleAutoApply}
-                onAutoApplyBatch={(ids) => handleAutoApplyBatch(ids, false)}
+                onAutoApplyBatch={() => handleAutoApplyBatch([], false)}
                 onOpenInterviewPrep={handleOpenInterviewPrep}
                 onScrapeJobs={handleScrapeJobs}
                 scraping={scraping}
@@ -440,17 +439,12 @@ export default function Home() {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        handleAutoApplyBatch(
-                          jobs.filter((j) => j.status !== "APPLIED").slice(0, 5).map((j) => j.id),
-                          false,
-                        )
-                      }
+                      onClick={() => handleAutoApplyBatch([], false)}
                       disabled={jobs.filter((j) => j.status !== "APPLIED").length === 0}
                       className="btn-primary text-xs disabled:opacity-50"
                     >
                       <Rocket className="w-3.5 h-3.5" />
-                      <span>Start Auto-Apply (Top 5)</span>
+                      <span>Auto-Apply All Portals</span>
                     </button>
                   </div>
                 </div>

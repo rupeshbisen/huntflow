@@ -19,17 +19,25 @@ from backend.app.models.saas import User, UserJobMatch
 
 router = APIRouter()
 
-# Per-user SSE telemetry queues (user_id -> list of queues)
+# Per-user SSE telemetry queues (user_id -> list of queues) and ring buffer for replay
 telemetry_clients: Dict[str, List[asyncio.Queue]] = {}
+recent_telemetry_logs: Dict[str, List[Dict[str, Any]]] = {}
 
 
 def broadcast_log(level: str, message: str, details: Any = None, user_id: str | None = None):
     log_entry = {
-        "timestamp": time.time(),
+        "timestamp": datetime.datetime.now().strftime("%I:%M:%S %p"),
+        "ts_epoch": time.time(),
         "level": level,
         "message": message,
         "details": details,
     }
+    if user_id:
+        buf = recent_telemetry_logs.setdefault(user_id, [])
+        buf.append(log_entry)
+        if len(buf) > 80:
+            del buf[:-80]
+
     target_buckets = (
         [telemetry_clients.get(user_id, [])]
         if user_id
@@ -96,6 +104,8 @@ async def telemetry_stream(current_user: User = Depends(get_current_user)):
     async def event_generator():
         try:
             yield f"event: connected\ndata: {json.dumps({'status': 'connected', 'user': current_user.email})}\n\n"
+            for past in list(recent_telemetry_logs.get(current_user.id, []))[-40:]:
+                yield f"event: log\ndata: {json.dumps(past)}\n\n"
             while True:
                 log_data = await queue.get()
                 yield f"event: log\ndata: {json.dumps(log_data)}\n\n"
@@ -103,7 +113,15 @@ async def telemetry_stream(current_user: User = Depends(get_current_user)):
             if queue in user_queues:
                 user_queues.remove(queue)
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/run")
@@ -155,16 +173,51 @@ async def start_auto_apply(
             )
             .filter(JobListing.id.in_(job_ids))
         )
+        rows = (await db.execute(query)).all()
     else:
-        query = (
-            select(JobListing, UserJobMatch)
-            .join(UserJobMatch, UserJobMatch.job_id == JobListing.id)
-            .filter(UserJobMatch.user_id == current_user.id, UserJobMatch.status != "APPLIED")
-            .order_by(UserJobMatch.match_score.desc())
-            .limit(min(5, int(entitlements["plan"].get("max_daily_applications", 5))))
-        )
+        attempted_job_ids = {
+            r[0]
+            for r in (
+                await db.execute(
+                    select(ApplicationRecord.job_id).filter(
+                        ApplicationRecord.user_id == current_user.id,
+                        ApplicationRecord.status.in_(["APPLIED", "CAPTCHA_BLOCKED", "AUTH_REQUIRED"]),
+                    )
+                )
+            ).all()
+        }
+        cand_rows = (
+            await db.execute(
+                select(JobListing, UserJobMatch)
+                .join(UserJobMatch, UserJobMatch.job_id == JobListing.id)
+                .filter(UserJobMatch.user_id == current_user.id, UserJobMatch.status != "APPLIED")
+                .order_by(UserJobMatch.match_score.desc())
+            )
+        ).all()
+        # Round-robin across platforms so one portal (e.g. Greenhouse) never starves LinkedIn/Naukri/Lever
+        by_platform: Dict[str, List[Any]] = {}
+        for job, match in cand_rows:
+            if job.id in attempted_job_ids:
+                continue
+            pkey = (job.platform or "other").lower()
+            p_info = portal_map.get(pkey)
+            if p_info and not p_info.get("can_auto_apply"):
+                continue
+            if p_info and p_info.get("auth_type") != "public_ats" and not p_info.get("is_connected"):
+                continue
+            by_platform.setdefault(pkey, []).append((job, match))
 
-    rows = (await db.execute(query)).all()
+        max_batch = min(8, int(entitlements["plan"].get("max_daily_applications", 5)))
+        rows = []
+        ordered_keys = sorted(
+            by_platform.keys(),
+            key=lambda k: 0 if portal_map.get(k, {}).get("auth_type") != "public_ats" else 1,
+        )
+        while len(rows) < max_batch and any(by_platform.values()):
+            for k in ordered_keys:
+                if by_platform[k] and len(rows) < max_batch:
+                    rows.append(by_platform[k].pop(0))
+
     eligible_targets = []
     for job, match in rows:
         p_info = portal_map.get((job.platform or "").lower())

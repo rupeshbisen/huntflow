@@ -1,5 +1,5 @@
 from typing import Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -27,17 +27,25 @@ async def get_daemon_status(
 
 @router.post("/trigger")
 async def trigger_daemon_cycle(
+    background_tasks: BackgroundTasks,
     review_mode: Optional[bool] = None,
     current_user: User = Depends(get_current_user),
 ):
-    result = await autonomous_daemon.trigger_cycle_now(
+    if autonomous_daemon._cycle_lock.locked():
+        return {
+            "success": True,
+            "message": "An autonomous hunting cycle is already running. Watch Live Telemetry.",
+            "result": {"status": "already_running", "applied_count": 0},
+        }
+    background_tasks.add_task(
+        autonomous_daemon.trigger_cycle_now,
         target_user_id=current_user.id,
         review_mode=review_mode,
     )
     return {
         "success": True,
-        "message": "Autonomous hunting cycle triggered for your Master Profile.",
-        "result": result,
+        "message": "Autonomous hunting cycle started in background. Watch Live Telemetry.",
+        "result": {"status": "started", "applied_count": 0},
     }
 
 

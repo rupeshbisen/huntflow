@@ -188,11 +188,53 @@ class CandidateScreeningAgent:
             answer = self._match_option("I do not wish to answer", options, field_type) or "Decline to specify"
             reasoning.append("Selected voluntary disclosure / decline to specify.")
 
+        # 8. LOCATION / COUNTRY / CITY
+        elif any(k in q_lower for k in ["country", "nation"]):
+            category = "LOCATION"
+            loc = str(profile.get("location") or "")
+            phone = str(profile.get("phone") or "")
+            inferred_country = "India" if ("india" in loc.lower() or phone.startswith("+91") or "nagpur" in loc.lower() or "bangalore" in loc.lower() or "mumbai" in loc.lower() or "delhi" in loc.lower()) else "United States"
+            answer = self._match_option(inferred_country, options, field_type)
+            reasoning.append(f"Derived country from profile location/phone: {answer}.")
+
+        elif any(k in q_lower for k in ["city", "location", "where are you based", "current address"]):
+            category = "LOCATION"
+            loc = str(profile.get("location") or "Remote").split(",")[0].strip()
+            answer = self._match_option(loc or "Remote", options, field_type)
+            reasoning.append(f"Derived city/location from profile: {answer}.")
+
+        # 9. LINKS (LinkedIn / GitHub / Portfolio / Website)
+        elif "linkedin" in q_lower:
+            category = "LINKS"
+            answer = str(profile.get("linkedin_url") or "")
+            reasoning.append("Derived LinkedIn URL from profile.")
+        elif "github" in q_lower:
+            category = "LINKS"
+            answer = str(profile.get("github_url") or "")
+            reasoning.append("Derived GitHub URL from profile.")
+        elif any(k in q_lower for k in ["website", "portfolio", "personal site", "blog"]):
+            category = "LINKS"
+            answer = str(profile.get("portfolio_url") or profile.get("github_url") or profile.get("linkedin_url") or "")
+            reasoning.append("Derived portfolio/website URL from profile.")
+
+        # 10. RELOCATION / REMOTE / HYBRID / REFERRAL / YES-NO SELECTS
+        elif any(k in q_lower for k in ["relocate", "commute", "in-office", "hybrid", "onsite", "18 years", "background check"]):
+            category = "LOGISTICS"
+            answer = self._match_option("Yes", options, field_type)
+            reasoning.append("Confirmed standard eligibility/flexibility.")
+        elif "how did you hear" in q_lower or "referral" in q_lower:
+            category = "SOURCE"
+            answer = self._match_option("Job Board", options, field_type) or "Company Career Page"
+            reasoning.append("Provided application source.")
+
         # DEFAULT GENERAL RESPONSE
         else:
             category = "GENERAL"
-            summary = (profile.get("summary") or profile.get("headline") or "").strip()
-            answer = summary[:200] if summary else ""
+            if options:
+                answer = options[0]
+            else:
+                summary = (profile.get("summary") or profile.get("headline") or "").strip()
+                answer = summary[:200] if summary else ""
             reasoning.append("Synthesized response from candidate professional summary.")
 
         return {

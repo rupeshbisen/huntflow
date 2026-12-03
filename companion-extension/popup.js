@@ -5,6 +5,8 @@ const extTokenInput = document.getElementById("extToken");
 const saveUrlBtn = document.getElementById("saveUrlBtn");
 const syncAllBtn = document.getElementById("syncAllBtn");
 const syncTabBtn = document.getElementById("syncTabBtn");
+const fillFormBtn = document.getElementById("fillFormBtn");
+const markAppliedBtn = document.getElementById("markAppliedBtn");
 const portalListEl = document.getElementById("portalList");
 const toastEl = document.getElementById("statusToast");
 const serverStatusEl = document.getElementById("serverStatus");
@@ -447,6 +449,191 @@ syncTabBtn.addEventListener("click", async () => {
     return;
   }
   await syncPortal(matched, syncTabBtn);
+});
+
+fillFormBtn.addEventListener("click", async () => {
+  if (!getExtToken()) {
+    showToast("Paste your Extension Pairing Token first.", true);
+    return;
+  }
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = tabs && tabs[0];
+  if (!tab || !tab.id) {
+    showToast("No active browser tab found.", true);
+    return;
+  }
+
+  fillFormBtn.disabled = true;
+  fillFormBtn.textContent = "Filling...";
+  try {
+    // 1. Collect form questions from active tab
+    const scanRes = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      func: () => {
+        const questions = [];
+        const fields = document.querySelectorAll("input, textarea, select");
+        let idx = 0;
+        for (const el of fields) {
+          const type = (el.getAttribute("type") || el.tagName).toLowerCase();
+          if (["hidden", "submit", "button", "file", "checkbox", "radio"].includes(type)) continue;
+          let label = "";
+          if (el.id) {
+            const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+            if (lbl) label = lbl.innerText.trim();
+          }
+          if (!label) {
+            const wrap = el.closest("div, fieldset, .field, .form-group");
+            const lbl = wrap && wrap.querySelector("label, legend");
+            if (lbl) label = lbl.innerText.trim();
+          }
+          label = label || el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("name") || "";
+          if (!label) continue;
+          const qid = `q_${idx++}`;
+          el.dataset.hfQid = qid;
+          const options = el.tagName === "SELECT"
+            ? Array.from(el.options).map((o) => (o.textContent || "").trim()).filter(Boolean)
+            : null;
+          questions.push({ id: qid, label: label.slice(0, 200), field_type: type, options });
+        }
+        return { title: document.title || "", questions };
+      }
+    });
+
+    const allQuestions = [];
+    let pageTitle = tab.title || "";
+    for (const frameRes of scanRes || []) {
+      if (frameRes && frameRes.result) {
+        if (frameRes.result.title) pageTitle = frameRes.result.title;
+        if (Array.isArray(frameRes.result.questions)) {
+          allQuestions.push(...frameRes.result.questions);
+        }
+      }
+    }
+
+    const res = await fetch(`${getApiBase()}/api/v1/profile/autofill-payload`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ page_url: tab.url || "", title: pageTitle, questions: allQuestions })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.detail || `HTTP ${res.status}`);
+    }
+
+    // 2. Inject Master Profile + AI answers into active tab (and all frames)
+    const fillRes = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      args: [data.profile, data.answers || {}],
+      func: (prof, answers) => {
+        const setNativeVal = (el, val) => {
+          if (val === undefined || val === null || val === "") return false;
+          const proto = el.tagName === "TEXTAREA"
+            ? window.HTMLTextAreaElement.prototype
+            : el.tagName === "SELECT"
+              ? window.HTMLSelectElement.prototype
+              : window.HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+          if (setter) setter.call(el, val);
+          else el.value = val;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        };
+
+        let filled = 0;
+        const mappings = [
+          [["first_name", "firstname", "first name", "given-name"], prof.first_name],
+          [["last_name", "lastname", "last name", "family-name"], prof.last_name],
+          [["full_name", "fullname", "full name", "candidate_name"], prof.full_name],
+          [["email", "e-mail"], prof.email],
+          [["phone", "mobile", "telephone"], prof.phone],
+          [["linkedin"], prof.linkedin_url],
+          [["github"], prof.github_url],
+          [["portfolio", "website"], prof.portfolio_url],
+          [["city", "location"], prof.city || prof.location]
+        ];
+
+        for (const el of document.querySelectorAll("input, textarea, select")) {
+          const type = (el.getAttribute("type") || el.tagName).toLowerCase();
+          if (["hidden", "submit", "button", "file", "checkbox", "radio"].includes(type)) continue;
+          if (el.value && el.tagName !== "SELECT") continue;
+
+          const qid = el.dataset.hfQid;
+          const desc = [
+            el.getAttribute("name") || "",
+            el.getAttribute("id") || "",
+            el.getAttribute("placeholder") || "",
+            el.getAttribute("aria-label") || ""
+          ].join(" ").toLowerCase();
+
+          let matchedVal = "";
+          for (const [keys, val] of mappings) {
+            if (keys.some((k) => desc.includes(k)) && val) {
+              matchedVal = val;
+              break;
+            }
+          }
+          if (!matchedVal && qid && answers[qid]) {
+            matchedVal = answers[qid];
+          }
+          if (matchedVal) {
+            if (el.tagName === "SELECT") {
+              const targetOpt = Array.from(el.options).find((o) =>
+                (o.textContent || "").toLowerCase().includes(matchedVal.toLowerCase())
+              );
+              if (targetOpt && setNativeVal(el, targetOpt.value)) filled += 1;
+            } else if (setNativeVal(el, matchedVal)) {
+              filled += 1;
+            }
+          }
+        }
+        return filled;
+      }
+    });
+
+    const totalFilled = (fillRes || []).reduce((acc, item) => acc + (Number(item?.result) || 0), 0);
+    showToast(`Auto-filled ${totalFilled} field(s) from Master Profile — review & click Submit.`);
+  } catch (err) {
+    showToast(`Auto-fill failed: ${err.message}`, true);
+  } finally {
+    fillFormBtn.disabled = false;
+    fillFormBtn.textContent = "Auto-Fill Form";
+  }
+});
+
+markAppliedBtn.addEventListener("click", async () => {
+  if (!getExtToken()) {
+    showToast("Paste your Extension Pairing Token first.", true);
+    return;
+  }
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = tabs && tabs[0];
+  if (!tab || !tab.url) {
+    showToast("No active tab URL found.", true);
+    return;
+  }
+  markAppliedBtn.disabled = true;
+  markAppliedBtn.textContent = "Saving...";
+  try {
+    const res = await fetch(`${getApiBase()}/api/v1/profile/record-browser-apply`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        apply_url: tab.url,
+        title: (tab.title || "").split("|")[0].split("-")[0].trim() || "Submitted Application"
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.detail || `HTTP ${res.status}`);
+    }
+    showToast(data.message || "Logged as Applied in HuntFlow!");
+  } catch (err) {
+    showToast(`Failed: ${err.message}`, true);
+  } finally {
+    markAppliedBtn.disabled = false;
+    markAppliedBtn.textContent = "Mark Applied";
+  }
 });
 
 syncAllBtn.addEventListener("click", async () => {

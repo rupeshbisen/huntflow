@@ -9,6 +9,7 @@ from sqlalchemy.future import select
 from backend.app.agents.embedding_engine import embedding_engine
 from backend.app.agents.ranking_agent import ranking_agent
 from backend.app.agents.resume_parser import extract_text_from_resume, parse_resume_text
+from backend.app.agents.screening_agent import screening_agent
 from backend.app.automation.job_ingestor import job_ingestor
 from backend.app.automation.portal_sync_engine import sync_master_profile_to_portals
 from backend.app.automation.session_store import session_store
@@ -17,6 +18,7 @@ from backend.app.core.database import get_db
 from backend.app.core.entitlements import get_allowed_scrape_portals, resolve_user_entitlements
 from backend.app.core.security import encrypt_secret
 from backend.app.core.utils import extract_skill_names, is_master_profile_ready
+from backend.app.models.application import ApplicationRecord
 from backend.app.models.job import JobListing
 from backend.app.models.profile import CandidateProfile
 from backend.app.models.saas import PortalCatalog, PortalSyncLog, User, UserJobMatch, UserPlatformConnection
@@ -195,6 +197,148 @@ async def parse_resume_upload(
         "resume_master_path": master_path,
         "parsed": parsed,
     }
+
+
+@router.post("/autofill-payload")
+async def get_browser_autofill_payload(
+    payload: Dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return Master Profile fields + AI screening answers for 1-click Chrome extension form auto-fill."""
+    prof_res = await db.execute(select(CandidateProfile).filter(CandidateProfile.user_id == current_user.id))
+    profile = prof_res.scalars().first()
+    if not profile:
+        raise HTTPException(status_code=404, detail="Save your Master Profile in HuntFlow first.")
+
+    profile_dict = {k: v for k, v in profile.__dict__.items() if not k.startswith("_")}
+    full_name = (profile.full_name or "").strip()
+    parts = full_name.split(" ", 1)
+    loc = (profile.location or "").strip()
+    phone = (profile.phone or "").strip()
+    country = (
+        "India"
+        if ("india" in loc.lower() or phone.startswith("+91") or any(c in loc.lower() for c in ("nagpur", "bangalore", "mumbai", "delhi", "pune", "hyderabad")))
+        else "United States"
+    )
+
+    questions = payload.get("questions") or []
+    job_context = {
+        "title": payload.get("title") or "",
+        "company": payload.get("company") or "",
+    }
+    answers: Dict[str, str] = {}
+    for q in questions[:25]:
+        if not isinstance(q, dict):
+            continue
+        qid = str(q.get("id") or "")
+        label = str(q.get("label") or "").strip()
+        if not qid or not label:
+            continue
+        ans = await screening_agent.answer_question(
+            question=label,
+            field_type=str(q.get("field_type") or "text"),
+            options=q.get("options") if isinstance(q.get("options"), list) else None,
+            job_context=job_context,
+            profile=profile_dict,
+        )
+        if ans.get("answer"):
+            answers[qid] = str(ans["answer"])
+
+    return {
+        "success": True,
+        "profile": {
+            "full_name": full_name,
+            "first_name": parts[0] if parts else "",
+            "last_name": parts[1] if len(parts) > 1 else "",
+            "email": profile.email or current_user.email,
+            "phone": phone,
+            "location": loc,
+            "city": loc.split(",")[0].strip() if loc else "",
+            "country": country,
+            "linkedin_url": profile.linkedin_url or "",
+            "github_url": profile.github_url or "",
+            "portfolio_url": profile.portfolio_url or "",
+            "headline": profile.headline or "",
+            "summary": profile.summary or "",
+        },
+        "answers": answers,
+    }
+
+
+@router.post("/record-browser-apply")
+async def record_browser_apply(
+    payload: Dict[str, Any],
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Record a job as APPLIED after the user submits it in their Chrome browser."""
+    apply_url = str(payload.get("apply_url") or "").strip()
+    if not apply_url:
+        raise HTTPException(status_code=400, detail="apply_url is required")
+
+    base_url = apply_url.split("?")[0]
+    job = (
+        await db.execute(
+            select(JobListing).filter(
+                or_(JobListing.apply_url == apply_url, JobListing.apply_url.ilike(f"{base_url}%"))
+            ).limit(1)
+        )
+    ).scalars().first()
+
+    if not job:
+        job = JobListing(
+            platform=str(payload.get("platform") or "Browser")[:50],
+            title=str(payload.get("title") or "Submitted Application")[:200],
+            company=str(payload.get("company") or "External Portal")[:150],
+            location="Remote",
+            workplace_type="Remote",
+            apply_url=apply_url,
+            portal_url=apply_url,
+            status="APPLIED",
+        )
+        db.add(job)
+        await db.flush()
+
+    match = (
+        await db.execute(
+            select(UserJobMatch).filter(
+                UserJobMatch.user_id == current_user.id,
+                UserJobMatch.job_id == job.id,
+            )
+        )
+    ).scalars().first()
+    if match:
+        match.status = "APPLIED"
+    else:
+        match = UserJobMatch(
+            user_id=current_user.id,
+            job_id=job.id,
+            match_score=85.0,
+            match_reason="Submitted directly via HuntFlow Chrome Companion.",
+            status="APPLIED",
+            discovered_via="extension_tab",
+        )
+        db.add(match)
+        await db.flush()
+
+    db.add(
+        ApplicationRecord(
+            user_id=current_user.id,
+            job_id=job.id,
+            user_job_match_id=match.id,
+            platform=job.platform,
+            status="APPLIED",
+            confirmation_token=apply_url[:150],
+            timeline=[{
+                "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "stage": "APPLIED",
+                "notes": "Submitted in Chrome with HuntFlow Companion auto-fill.",
+            }],
+        )
+    )
+    await db.commit()
+    return {"success": True, "message": f"Logged '{job.title}' as APPLIED."}
 
 
 @router.get("/platforms")

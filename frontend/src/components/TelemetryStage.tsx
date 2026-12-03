@@ -52,7 +52,16 @@ export const TelemetryStage: React.FC<TelemetryStageProps> = ({
     eventSource.addEventListener("log", (event: MessageEvent<string>) => {
       try {
         const data = JSON.parse(event.data);
-        setLogs((prev) => [...prev.slice(-150), data]);
+        setLogs((prev) => {
+          const dup = prev.some(
+            (item) =>
+              item.message === data.message &&
+              item.timestamp === data.timestamp &&
+              item.level === data.level,
+          );
+          if (dup) return prev;
+          return [...prev.slice(-150), data];
+        });
       } catch (e) {
         console.error("SSE JSON error:", e);
       }

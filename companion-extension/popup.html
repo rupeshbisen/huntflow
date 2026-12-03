@@ -60,13 +60,29 @@
             Inspecting active tab...
           </span>
         </div>
-        <button
-          id="syncTabBtn"
-          class="btn-secondary btn-compact"
-          title="Sync cookies + localStorage from current active tab"
-        >
-          Sync Active Tab
-        </button>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+          <button
+            id="fillFormBtn"
+            class="btn-primary btn-compact"
+            title="Auto-fill application form on this tab using your Master Profile"
+          >
+            Auto-Fill Form
+          </button>
+          <button
+            id="markAppliedBtn"
+            class="btn-secondary btn-compact"
+            title="Log current tab job as Submitted (Applied) in HuntFlow"
+          >
+            Mark Applied
+          </button>
+          <button
+            id="syncTabBtn"
+            class="btn-secondary btn-compact"
+            title="Sync cookies + localStorage from current active tab"
+          >
+            Sync Tab
+          </button>
+        </div>
       </div>
 
       <div class="section-header">

@@ -311,10 +311,10 @@ export const JobFeed: React.FC<JobFeedProps> = ({
               type="button"
               onClick={() => onAutoApplyBatch(eligibleTopIds)}
               className="btn-secondary whitespace-nowrap border-secondary/35 text-secondary"
-              title="Start autonomous apply agent on top matched jobs"
+              title="Start autonomous apply agent across all connected & unlocked portals"
             >
               <Play className="w-3.5 h-3.5" />
-              <span>Auto-Apply Top {eligibleTopIds.length}</span>
+              <span>Auto-Apply All Portals</span>
             </button>
           )}
 

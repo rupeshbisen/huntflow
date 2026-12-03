@@ -183,6 +183,7 @@ class AutonomousCloudDaemon:
                                 user_id=user.id,
                             )
                     except Exception as ingest_err:
+                        await db.rollback()
                         run_row.error_message = str(ingest_err)
                         broadcast_log("WARN", f"Ingestion warning: {ingest_err}", user_id=user.id)
 
@@ -206,6 +207,17 @@ class AutonomousCloudDaemon:
                     processed_jobs: List[Dict[str, Any]] = []
                     if can_auto_apply and remaining_quota > 0:
                         limit_apply = min(settings.AUTONOMOUS_MAX_APPLY_PER_CYCLE, remaining_quota)
+                        attempted_ids = {
+                            r[0]
+                            for r in (
+                                await db.execute(
+                                    select(ApplicationRecord.job_id).filter(
+                                        ApplicationRecord.user_id == user.id,
+                                        ApplicationRecord.status.in_(["APPLIED", "CAPTCHA_BLOCKED", "AUTH_REQUIRED"]),
+                                    )
+                                )
+                            ).all()
+                        }
                         cand_rows = (
                             await db.execute(
                                 select(UserJobMatch, JobListing)
@@ -216,24 +228,35 @@ class AutonomousCloudDaemon:
                                     UserJobMatch.status != "APPLIED",
                                 )
                                 .order_by(UserJobMatch.match_score.desc())
-                                .limit(limit_apply * 3)
                             )
                         ).all()
 
-                        targets = []
+                        by_platform: Dict[str, List[Any]] = {}
                         for match, job in cand_rows:
+                            if job.id in attempted_ids:
+                                continue
                             pkey = (job.platform or "").lower()
                             p_info = portal_map.get(pkey)
                             if not p_info or not p_info.get("can_auto_apply"):
                                 continue
                             if p_info.get("auth_type") != "public_ats" and not session_store.has_session(pkey, user_id=user.id):
                                 continue
-                            targets.append((match, job))
-                            if len(targets) >= limit_apply:
-                                break
+                            by_platform.setdefault(pkey, []).append((match, job))
+
+                        targets = []
+                        ordered_pkeys = sorted(
+                            by_platform.keys(),
+                            key=lambda k: 0 if portal_map.get(k, {}).get("auth_type") != "public_ats" else 1,
+                        )
+                        while len(targets) < limit_apply and any(by_platform.values()):
+                            for k in ordered_pkeys:
+                                if by_platform[k] and len(targets) < limit_apply:
+                                    targets.append(by_platform[k].pop(0))
 
                         profile_dict = {k: v for k, v in profile.__dict__.items() if not k.startswith("_")}
                         effective_review = profile.auto_apply_review_mode if review_mode is None else review_mode
+                        # Release DB row locks from scrape/ingest before long-running Playwright automation
+                        await db.commit()
 
                         for match, job in targets:
                             job_dict = {k: v for k, v in job.__dict__.items() if not k.startswith("_")}
@@ -257,38 +280,51 @@ class AutonomousCloudDaemon:
                             }
                             processed_jobs.append(processed_entry)
 
-                            if app_status in ("SUBMITTED", "PREPARED_REVIEW", "SUBMIT_UNCONFIRMED"):
-                                match.status = "APPLIED" if app_status == "SUBMITTED" else "SAVED"
-                                record_status = "APPLIED" if app_status == "SUBMITTED" else "TAILORED"
-                                db.add(
-                                    ApplicationRecord(
-                                        user_id=user.id,
-                                        job_id=job.id,
-                                        user_job_match_id=match.id,
-                                        platform=job.platform,
-                                        status=record_status,
-                                        confirmation_token=result.get("confirmation_token"),
-                                        custom_resume_path=result.get("custom_resume_path"),
-                                        custom_cover_letter=result.get("custom_cover_letter"),
-                                        screening_answers=result.get("screening_answers") or {},
-                                        screenshot_url=result.get("screenshot_url"),
-                                        timeline=[{
-                                            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                                            "stage": record_status,
-                                            "notes": result.get("message") or f"Processed via {job.platform}",
-                                        }],
+                            record_status = (
+                                "APPLIED"
+                                if app_status == "SUBMITTED"
+                                else ("TAILORED" if app_status in ("PREPARED_REVIEW", "SUBMIT_UNCONFIRMED") else (app_status or "FAILED"))
+                            )
+                            try:
+                                async with AsyncSessionLocal() as app_db:
+                                    m_row = (
+                                        await app_db.execute(select(UserJobMatch).filter(UserJobMatch.id == match.id))
+                                    ).scalars().first()
+                                    if m_row and app_status in ("SUBMITTED", "PREPARED_REVIEW", "SUBMIT_UNCONFIRMED"):
+                                        m_row.status = "APPLIED" if app_status == "SUBMITTED" else "SAVED"
+                                    app_db.add(
+                                        ApplicationRecord(
+                                            user_id=user.id,
+                                            job_id=job.id,
+                                            user_job_match_id=match.id,
+                                            platform=job.platform,
+                                            status=record_status,
+                                            confirmation_token=result.get("confirmation_token"),
+                                            custom_resume_path=result.get("custom_resume_path"),
+                                            custom_cover_letter=result.get("custom_cover_letter"),
+                                            screening_answers=result.get("screening_answers") or {},
+                                            screenshot_url=result.get("screenshot_url"),
+                                            timeline=[{
+                                                "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                                "stage": record_status,
+                                                "notes": result.get("message") or result.get("error") or f"Processed via {job.platform}",
+                                            }],
+                                        )
                                     )
-                                )
-                                if app_status == "SUBMITTED":
-                                    total_applied += 1
-                                    run_row.applied_count += 1
-                                    self.stats["applications_submitted"] += 1
-                                    applied_jobs_summary.append({
-                                        "title": job.title,
-                                        "company": job.company,
-                                        "score": match.match_score,
-                                        "platform": job.platform,
-                                    })
+                                    await app_db.commit()
+                            except Exception as rec_err:
+                                broadcast_log("WARN", f"Could not persist record: {rec_err}", user_id=user.id)
+
+                            if app_status == "SUBMITTED":
+                                total_applied += 1
+                                run_row.applied_count += 1
+                                self.stats["applications_submitted"] += 1
+                                applied_jobs_summary.append({
+                                    "title": job.title,
+                                    "company": job.company,
+                                    "score": match.match_score,
+                                    "platform": job.platform,
+                                })
                             await asyncio.sleep(settings.COOLDOWN_DELAY_SECONDS)
 
                     self.last_processed_by_user[user.id] = processed_jobs
